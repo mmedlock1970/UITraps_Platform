@@ -371,7 +371,7 @@ export interface ChatOptions {
 }
 
 export async function sendChatMessage(options: ChatOptions): Promise<ChatApiResponse> {
-  const { apiEndpoint, token, message, conversationHistory = [], signal, timeout = 60000 } = options;
+  const { apiEndpoint, token, message, conversationHistory = [], signal, timeout = 300000 } = options;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeout);

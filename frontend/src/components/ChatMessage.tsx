@@ -8,6 +8,8 @@
 
 import React from 'react';
 import DOMPurify from 'dompurify';
+import ReactMarkdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { ChatMessage as ChatMessageType } from '../api/types';
 import { OptionsWidget } from './OptionsWidget';
 import styles from './ChatMessage.module.css';
@@ -31,22 +33,11 @@ function formatTime(date: Date): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function formatMarkdown(text: string): string {
-  return text
-    .split('\n\n')
-    .map(para => {
-      let processed = para;
-      processed = processed.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-      processed = processed.replace(/\*(.+?)\*/g, '<em>$1</em>');
-      processed = processed.replace(/`(.+?)`/g, '<code>$1</code>');
-      processed = processed.replace(
-        /(https?:\/\/[^\s)]+)/g,
-        '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>',
-      );
-      return `<p>${processed}</p>`;
-    })
-    .join('');
-}
+// Full markdown (headings, lists, tables, auto-linked URLs). react-markdown ignores raw HTML
+// in the text by default, so model output can't inject markup.
+const markdownComponents: Components = {
+  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+};
 
 export const ChatMessageComponent: React.FC<ChatMessageProps> = React.memo(({ message, onWidgetChoice }) => {
   const { role, content, mode, sources, timestamp, reportHtml, widgetType, widgetChoices, widgetUsed } = message;
@@ -79,10 +70,15 @@ export const ChatMessageComponent: React.FC<ChatMessageProps> = React.memo(({ me
     <div className={messageClass}>
       <div className={styles.avatar}>{isUser ? 'U' : 'AI'}</div>
       <div className={styles.content}>
-        <div
-          className={styles.bubble}
-          dangerouslySetInnerHTML={{ __html: formatMarkdown(content) }}
-        />
+        <div className={styles.bubble}>
+          {isUser ? (
+            <p className={styles.userText}>{content}</p>
+          ) : (
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+              {content}
+            </ReactMarkdown>
+          )}
+        </div>
         {widgetType === 'options' && widgetChoices && (
           <OptionsWidget
             choices={widgetChoices}

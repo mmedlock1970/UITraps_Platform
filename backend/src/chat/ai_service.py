@@ -26,7 +26,7 @@ class ChatAIService:
         self,
         anthropic_api_key: str,
         model: str = "claude-sonnet-5-5",
-        max_tokens: int = 2048,
+        max_tokens: int = 16000,
         temperature: float = 0.7,
     ):
         # max_retries=5 enables automatic exponential backoff on 429 rate limit errors.
@@ -58,9 +58,12 @@ class ChatAIService:
         """
         messages = []
         if conversation_history:
+            # Skip empty turns (e.g. a past reply that came back blank): the API rejects empty
+            # content, and one bad turn would otherwise break every later message in the chat.
             messages.extend(
                 {"role": msg["role"], "content": msg["content"]}
                 for msg in conversation_history
+                if (msg.get("content") or "").strip()
             )
         messages.append({"role": "user", "content": user_message})
 
@@ -83,6 +86,26 @@ class ChatAIService:
 
         # Robust to a leading thinking block (a thinking-on model would put it at content[0]).
         text = next((b.text for b in response.content if getattr(b, "type", None) == "text"), "")
+
+        # Thinking tokens count against max_tokens (Sonnet 5.5 thinks by default), so a long
+        # think can exhaust the budget before any answer text. Never return a silent blank.
+        stop = getattr(response, "stop_reason", None)
+        if stop != "end_turn":
+            logger.warning(
+                "Chat response stop_reason=%s output_tokens=%s text_chars=%d",
+                stop, response.usage.output_tokens, len(text),
+            )
+        if stop == "max_tokens":
+            if text.strip():
+                text += "\n\n*(This answer hit the length limit and was cut off. Ask me to continue, or narrow the question.)*"
+            else:
+                text = ("That question needed more room than I have for a single reply. "
+                        "Try narrowing it, for example one Tenet or a few Traps at a time.")
+        elif stop == "refusal" and not text.strip():
+            text = "I can't help with that request. Try rephrasing it as a question about UI Tenets & Traps."
+        elif not text.strip():
+            text = "Sorry, I wasn't able to produce an answer to that. Please try again."
+
         return {
             "text": text,
             "sources": self._extract_sources(text),

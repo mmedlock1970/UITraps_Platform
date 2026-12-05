@@ -80,6 +80,49 @@
   text-decoration: underline;
 }
 
+.userText {
+  white-space: pre-wrap;
+}
+
+/* Markdown in assistant replies */
+.bubble h1,
+.bubble h2,
+.bubble h3,
+.bubble h4 {
+  margin: var(--uitraps-spacing-md) 0 var(--uitraps-spacing-sm) 0;
+  line-height: 1.3;
+}
+
+.bubble h1 { font-size: 1.25em; }
+.bubble h2 { font-size: 1.15em; }
+.bubble h3,
+.bubble h4 { font-size: 1.05em; }
+
+.bubble > :first-child { margin-top: 0; }
+.bubble > :last-child { margin-bottom: 0; }
+
+.bubble ul,
+.bubble ol {
+  margin: 0 0 var(--uitraps-spacing-sm) 0;
+  padding-left: 1.4em;
+}
+
+.bubble li + li { margin-top: 0.25em; }
+
+.bubble table {
+  border-collapse: collapse;
+  margin: 0 0 var(--uitraps-spacing-sm) 0;
+  display: block;
+  overflow-x: auto;
+}
+
+.bubble th,
+.bubble td {
+  border: 1px solid var(--uitraps-border);
+  padding: 0.3em 0.6em;
+  text-align: left;
+}
+
 .user .bubble a {
   color: #dbeafe;
 }

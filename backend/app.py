@@ -559,7 +559,7 @@ def get_chat_service() -> ChatService:
         ai_svc = ChatAIService(
             anthropic_api_key=anthropic_key,
             model=os.environ.get("CHAT_AI_MODEL", "claude-sonnet-5-5"),
-            max_tokens=int(os.environ.get("CHAT_MAX_TOKENS", "2048")),
+            max_tokens=int(os.environ.get("CHAT_MAX_TOKENS", "16000")),
             temperature=float(os.environ.get("CHAT_TEMPERATURE", "0.7")),
         )
         _chat_service = ChatService(ai_svc)
@@ -2986,7 +2986,7 @@ async def report_chat(request: ReportChatRequest):
         model = os.environ.get("CHAT_AI_MODEL", "claude-sonnet-5-5")
         response = client.messages.create(
             model=model,
-            max_tokens=2048,
+            max_tokens=16000,
             system=system_prompt,
             messages=messages,
         )
