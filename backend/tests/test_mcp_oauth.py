@@ -178,3 +178,69 @@ def test_plain_api_key_still_works(client):
     r = client.post("/mcp/", json=MCP_INIT,
                     headers={**MCP_HEADERS, "Authorization": "Bearer some-existing-key"})
     assert r.status_code == 200, r.text
+
+
+def test_wordpress_sends_code_by_default_on_railway(monkeypatch):
+    """On Railway the code is emailed by WordPress (Ahmed's send-code endpoint)."""
+    import asyncio
+    import httpx
+
+    sent = {}
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            sent.update(url=url, json=json, headers=headers)
+            return httpx.Response(200, json={"sent": True})
+
+    for v in ("MCP_EMAIL_PROVIDER", "MCP_WP_SEND_CODE_URL", "RESEND_API_KEY", "MCP_SMTP_HOST"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
+    monkeypatch.setenv("WEBHOOK_SECRET", "s3cret")
+    monkeypatch.setattr(mcp_oauth.httpx, "AsyncClient", FakeClient)
+    real_send = mcp_oauth.__dict__["send_code_email"]
+    asyncio.run(real_send("a@b.com", "123456", "Claude"))
+    assert sent["url"] == "https://staging12.uitraps.com/wp-json/aita/v1/mcp/send-code"
+    assert sent["headers"]["X-Webhook-Secret"] == "s3cret"
+    assert sent["json"] == {"email": "a@b.com", "code": "123456", "expires_minutes": 10, "client_name": "Claude"}
+
+
+def test_parses_real_staging_response(monkeypatch):
+    """Ahmed's real staging answer: integer user_id, subscription_end null."""
+    import asyncio
+    import httpx
+
+    real = {"user_id": 4, "email": "sub@example.com", "active_subscription": True,
+            "subscription_status": "active", "billing_period": "month", "monthly_limit": 5,
+            "subscription_start": "2026-10-02T22:52:17Z", "subscription_end": None,
+            "next_renewal": "2026-12-13T17:51:57Z", "checked_at": "2026-12-09T01:34:15Z"}
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            return httpx.Response(200, json=real)
+
+    monkeypatch.setattr(mcp_oauth.httpx, "AsyncClient", FakeClient)
+    info = asyncio.run(mcp_oauth.__dict__["check_subscription"]("Sub@Example.com"))
+    assert info.user_id == "4" and info.active and info.monthly_limit == 5
+    assert info.subscription_end is None
+    with Session(engine) as s:
+        mcp_oauth._save_subscriber(s, info)
+        sub = s.exec(select(McpSubscriber).where(McpSubscriber.user_id == "4")).first()
+        assert sub.active and sub.subscription_end is None

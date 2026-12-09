@@ -26,10 +26,12 @@ Environment variables (all optional except where noted):
   MCP_SUBSCRIPTION_RECHECK_MINUTES  How often to re-check WordPress while a token is used (60).
   MCP_SUBSCRIPTION_GRACE_HOURS   If WordPress can't be reached, trust the last answer this long (72).
   MCP_SUBSCRIBE_URL              Where "not subscribed" people are sent. Default https://uitraps.com/
-  MCP_EMAIL_PROVIDER             resend | wordpress | smtp | log. Default: picked from what's set.
+  MCP_EMAIL_PROVIDER             wordpress | resend | smtp | log. Default: wordpress on Railway,
+                                 log (prints the code) locally, unless resend/smtp settings are set.
   MCP_EMAIL_FROM                 From address for sign-in codes (resend / smtp).
   RESEND_API_KEY                 For MCP_EMAIL_PROVIDER=resend.
-  MCP_WP_SEND_CODE_URL           For MCP_EMAIL_PROVIDER=wordpress (WordPress sends the email).
+  MCP_WP_SEND_CODE_URL           WordPress endpoint that emails the code. Default: same site as
+                                 MCP_SUBSCRIPTION_CHECK_URL, path .../aita/v1/mcp/send-code.
   MCP_SMTP_HOST / MCP_SMTP_PORT / MCP_SMTP_USER / MCP_SMTP_PASSWORD   For smtp.
 
 Copyright © 2009-present UI Traps LLC. All Rights Reserved.
@@ -91,6 +93,11 @@ RESOURCE_METADATA_URL = f"{PUBLIC_BASE_URL}/.well-known/oauth-protected-resource
 SUBSCRIPTION_CHECK_URL = os.environ.get(
     "MCP_SUBSCRIPTION_CHECK_URL",
     "https://staging12.uitraps.com/wp-json/aita/v1/mcp/subscription-check",
+)
+# Ahmed's plugin endpoint that emails the sign-in code (same site + secret as the subscription check).
+WP_SEND_CODE_URL = os.environ.get(
+    "MCP_WP_SEND_CODE_URL",
+    SUBSCRIPTION_CHECK_URL.rsplit("/", 1)[0] + "/send-code",
 )
 SUBSCRIBE_URL = os.environ.get("MCP_SUBSCRIBE_URL", "https://uitraps.com/")
 RECHECK_SECONDS = int(os.environ.get("MCP_SUBSCRIPTION_RECHECK_MINUTES", "60")) * 60
@@ -229,14 +236,15 @@ def _email_provider() -> str:
     explicit = os.environ.get("MCP_EMAIL_PROVIDER", "").strip().lower()
     if explicit:
         return explicit
-    if os.environ.get("RESEND_API_KEY"):
-        return "resend"
     if os.environ.get("MCP_WP_SEND_CODE_URL"):
         return "wordpress"
+    if os.environ.get("RESEND_API_KEY"):
+        return "resend"
     if os.environ.get("MCP_SMTP_HOST"):
         return "smtp"
     deployed = any(os.environ.get(v) for v in ("RAILWAY_ENVIRONMENT", "RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID"))
-    return "none" if deployed else "log"
+    # On Railway the website sends the code (decided 2026-12). Locally, just log it.
+    return "wordpress" if deployed else "log"
 
 
 def _code_email_text(code: str, client_name: str) -> tuple[str, str]:
@@ -267,17 +275,17 @@ async def send_code_email(email: str, code: str, client_name: str) -> None:
         return
 
     if provider == "wordpress":
-        # WordPress (which already sends store emails) sends the code. Needs an endpoint on
-        # Ahmed's plugin that accepts {email, code, expires_minutes, client_name}.
+        # WordPress (which already sends store emails) sends the code via Ahmed's plugin:
+        # POST {email, code, expires_minutes, client_name} with X-Webhook-Secret -> 2xx when sent.
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
-                os.environ.get("MCP_WP_SEND_CODE_URL", ""),
+                WP_SEND_CODE_URL,
                 headers={"X-Webhook-Secret": os.environ.get("WEBHOOK_SECRET", "")},
                 json={"email": email, "code": code, "expires_minutes": EMAIL_CODE_TTL // 60,
                       "client_name": client_name},
             )
         if resp.status_code >= 300:
-            raise RuntimeError(f"WordPress send-code returned HTTP {resp.status_code}")
+            raise RuntimeError(f"WordPress send-code returned HTTP {resp.status_code}: {resp.text[:200]}")
         return
 
     if provider == "smtp":
