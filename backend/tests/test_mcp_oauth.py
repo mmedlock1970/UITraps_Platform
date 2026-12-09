@@ -244,3 +244,31 @@ def test_parses_real_staging_response(monkeypatch):
         mcp_oauth._save_subscriber(s, info)
         sub = s.exec(select(McpSubscriber).where(McpSubscriber.user_id == "4")).first()
         assert sub.active and sub.subscription_end is None
+
+
+def test_shared_allowance_draws_from_website_pool(client, wp):
+    """By default a signed-in subscriber uses the website's allowance: 1 per analysis."""
+    from src import mcp_server
+    from src.database import UserSubscription
+    from src.mcp_context import mcp_api_key
+
+    wp["limit"] = 2
+    client_id, verifier, resp = _sign_in(client, wp, email="shared@example.com")
+    _exchange(client, client_id, verifier, resp)
+    with Session(engine) as s:
+        row = s.exec(select(UserSubscription).where(UserSubscription.user_id == "123")).first()
+        if row is None:
+            pytest.fail("allowance row should be created at sign-in")
+        row.monthly_limit, row.monthly_used, row.bonus_tokens = 2, 0, 0
+        s.add(row)
+        s.commit()
+
+    tok = mcp_api_key.set("wp-user:123")
+    try:
+        assert mcp_server._charge(5) == (True, "")   # 5 images still = 1 analysis
+        assert mcp_server._charge(1) == (True, "")
+        ok, reason = mcp_server._charge(1)
+        assert not ok and "out of analyses" in reason
+    finally:
+        mcp_api_key.reset(tok)
+    wp["limit"] = 100

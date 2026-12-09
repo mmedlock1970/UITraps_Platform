@@ -115,6 +115,12 @@ EMAIL_CODE_TTL = 10 * 60                # emailed code valid for 10 minutes
 MAX_CODE_ATTEMPTS = 5
 MAX_CODES_PER_EMAIL_PER_HOUR = 5
 
+# Shared allowance (default): the connector draws from the SAME monthly allowance as the website
+# analyzer (user_subscriptions, synced by the WooCommerce webhooks; 5 monthly / 10 annual plus any
+# purchased extra analyses), 1 per analysis. Set MCP_SHARED_ALLOWANCE=false to give the connector
+# its own separate pool of WordPress's monthly_limit credits (1 per image/page/frame).
+SHARED_ALLOWANCE = os.environ.get("MCP_SHARED_ALLOWANCE", "true").strip().lower() not in ("0", "false", "no", "off")
+
 # Synthetic api_keys row that meters a subscriber's credits. Reserved: app.py refuses
 # any bearer API key that starts with this, so nobody can spend a subscriber's credits.
 CREDIT_KEY_PREFIX = "wp-user:"
@@ -157,6 +163,8 @@ class SubscriptionInfo:
     status: Optional[str]
     monthly_limit: int
     subscription_end: Optional[str]
+    subscription_start: Optional[str] = None
+    next_renewal: Optional[str] = None
 
 
 async def check_subscription(email: str) -> SubscriptionInfo:
@@ -195,6 +203,8 @@ async def check_subscription(email: str) -> SubscriptionInfo:
         status=data.get("subscription_status"),
         monthly_limit=limit,
         subscription_end=data.get("subscription_end"),
+        subscription_start=data.get("subscription_start"),
+        next_renewal=data.get("next_renewal"),
     )
 
 
@@ -222,8 +232,36 @@ def _save_subscriber(session: Session, info: SubscriptionInfo) -> Optional[McpSu
     api_key.updated_at = _now()
     session.add(api_key)
     session.commit()
+    if SHARED_ALLOWANCE and info.active:
+        _ensure_shared_allowance(session, info)
     session.refresh(sub)
     return sub
+
+
+def _ensure_shared_allowance(session: Session, info: SubscriptionInfo) -> None:
+    """Make sure the website's allowance row exists for this subscriber. The WooCommerce webhooks
+    own that row; we only create it when it's missing (e.g. a subscriber who has never been
+    synced), and never reset usage on an existing one."""
+    from .database import UserSubscription
+    from .subscription_service import _parse_iso_utc
+
+    row = session.exec(select(UserSubscription).where(UserSubscription.user_id == info.user_id)).first()
+    if row:
+        return
+    def _dt(v):
+        try:
+            return _parse_iso_utc(v)
+        except (TypeError, ValueError):
+            return None
+    session.add(UserSubscription(
+        user_id=info.user_id,
+        subscription_status="active",
+        monthly_limit=info.monthly_limit,
+        subscription_start=_dt(info.subscription_start),
+        subscription_end=_dt(info.subscription_end),
+        next_renewal=_dt(info.next_renewal),
+    ))
+    session.commit()
 
 
 # ── Sign-in code email ────────────────────────────────────────────────────────

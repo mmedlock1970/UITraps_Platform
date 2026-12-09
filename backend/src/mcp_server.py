@@ -155,6 +155,19 @@ def _charge(credits: int) -> tuple[bool, str]:
     if not api_key:
         return False, "No authenticated API key in context."
 
+    # Subscribers signed in by email (OAuth) share the website's monthly allowance by default:
+    # one analysis = 1, drawn from user_subscriptions like the web analyzer. See mcp_oauth.py.
+    from . import mcp_oauth
+    if api_key.startswith(mcp_oauth.CREDIT_KEY_PREFIX) and mcp_oauth.SHARED_ALLOWANCE:
+        from .subscription_service import check_and_consume_token
+        user_id = api_key[len(mcp_oauth.CREDIT_KEY_PREFIX):]
+        with Session(engine) as session:
+            ok, reason = check_and_consume_token(session, user_id)
+            if not ok:
+                return False, reason
+            log_analysis(session, api_key, "/mcp", "mcp_tool", 1, "success")
+        return True, ""
+
     monthly_limit = int(os.environ.get("MONTHLY_LIMIT", "20"))
     with Session(engine) as session:
         limit = get_monthly_limit(session, api_key, monthly_limit)
