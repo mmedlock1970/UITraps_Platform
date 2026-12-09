@@ -117,6 +117,71 @@ class ConnectorReport(SQLModel, table=True):
     created_at: datetime = Field(default_factory=datetime.utcnow, index=True)
 
 
+# --- MCP subscriber sign-in (OAuth) ---
+# Subscribers connect the MCP connector from Claude, Figma, etc. with a standard OAuth sign-in:
+# they enter their email, get a one-time code, and the server checks WordPress
+# (aita/v1/mcp/subscription-check) to see if that email has an active subscription.
+# Secrets (codes, tokens) are stored only as SHA-256 hashes.
+
+class McpOAuthClient(SQLModel, table=True):
+    """An MCP client app (Claude, Figma, Cursor...) registered via OAuth dynamic client registration."""
+    __tablename__ = "mcp_oauth_clients"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    client_id: str = Field(unique=True, index=True)
+    client_info: str  # OAuthClientInformationFull as JSON
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class McpSignInRequest(SQLModel, table=True):
+    """A pending sign-in: the client's /authorize parameters, plus the emailed code once sent."""
+    __tablename__ = "mcp_signin_requests"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    request_id: str = Field(unique=True, index=True)
+    client_id: str
+    params: str  # AuthorizationParams as JSON
+    email: Optional[str] = Field(default=None, index=True)
+    code_hash: Optional[str] = None
+    code_sent_at: Optional[datetime] = None
+    attempts: int = Field(default=0)
+    completed: bool = Field(default=False)
+    created_at: datetime = Field(default_factory=datetime.utcnow, index=True)
+    expires_at: datetime
+
+
+class McpOAuthGrant(SQLModel, table=True):
+    """Issued authorization codes, access tokens and refresh tokens (hashed)."""
+    __tablename__ = "mcp_oauth_grants"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    token_hash: str = Field(unique=True, index=True)
+    kind: str = Field(index=True)  # "code" | "access" | "refresh"
+    client_id: str = Field(index=True)
+    subject: str = Field(index=True)  # WordPress user ID
+    scopes: str = Field(default="")
+    resource: Optional[str] = None
+    extra: Optional[str] = None  # JSON (auth code: code_challenge, redirect_uri, ...)
+    expires_at: datetime = Field(index=True)
+    revoked: bool = Field(default=False)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class McpSubscriber(SQLModel, table=True):
+    """Last known subscription state for an MCP subscriber, from the WordPress check."""
+    __tablename__ = "mcp_subscribers"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(unique=True, index=True)  # WordPress user ID
+    email: str = Field(index=True)
+    active: bool = Field(default=False)
+    subscription_status: Optional[str] = None
+    monthly_limit: int = Field(default=0)
+    subscription_end: Optional[str] = None
+    last_checked_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
 # --- Chat Models (for unified platform) ---
 
 class ConversationSession(SQLModel, table=True):
