@@ -89,6 +89,7 @@ from src.router import detect_intent, IntentMode
 # MCP server — exposes analysis tools for Claude Desktop, Claude Code, Cursor, etc.
 from src.mcp_server import mcp, MCP_AUTH_DISABLED
 from src.mcp_context import mcp_api_key
+from src import mcp_oauth
 
 logger = logging.getLogger(__name__)
 
@@ -319,7 +320,9 @@ app.add_middleware(
 
 @app.middleware("http")
 async def mcp_auth_middleware(request: Request, call_next):
-    if not request.url.path.startswith("/mcp"):
+    # Exactly /mcp and /mcp/... (not e.g. /mcp-anything).
+    _path = request.url.path
+    if not (_path == "/mcp" or _path.startswith("/mcp/")):
         return await call_next(request)
 
     # Let OPTIONS pass through so CORS preflight works without auth
@@ -340,10 +343,33 @@ async def mcp_auth_middleware(request: Request, call_next):
         api_key = request.query_params.get("api_key", "").strip()
 
     if not api_key:
+        # The WWW-Authenticate header points MCP clients (Claude, Figma, ...) at our OAuth
+        # sign-in, so subscribers can connect with their email instead of an API key.
         return JSONResponse(
             status_code=401,
-            content={"error": "Authentication required. Set Authorization: Bearer <api_key> header."},
+            content={"error": "Authentication required. Sign in with your UI Traps subscription, "
+                              "or set Authorization: Bearer <api_key> header."},
+            headers={"WWW-Authenticate": mcp_oauth.www_authenticate_header()},
         )
+
+    # Subscriber OAuth token (from the email sign-in). Never falls through to the API-key path,
+    # so an expired token gets a 401 (and the client refreshes) instead of being taken as a key.
+    if mcp_oauth.is_oauth_token(api_key):
+        result = await mcp_oauth.authenticate_oauth_token(api_key)
+        if result.error:
+            headers = {}
+            if result.status == 401:
+                headers["WWW-Authenticate"] = mcp_oauth.www_authenticate_header("invalid_token")
+            return JSONResponse(status_code=result.status, content={"error": result.error}, headers=headers)
+        token = mcp_api_key.set(result.credit_key)
+        try:
+            return await call_next(request)
+        finally:
+            mcp_api_key.reset(token)
+
+    # "wp-user:<id>" keys meter subscribers' credits; they can't be used as API keys.
+    if api_key.startswith(mcp_oauth.CREDIT_KEY_PREFIX):
+        return JSONResponse(status_code=403, content={"error": "Invalid or expired API key."})
 
     with Session(engine) as session:
         if not verify_api_key(api_key, session):
@@ -358,6 +384,13 @@ async def mcp_auth_middleware(request: Request, call_next):
         return await call_next(request)
     finally:
         mcp_api_key.reset(token)
+
+# --- MCP subscriber sign-in (OAuth) ---
+# Discovery (/.well-known/oauth-*), /authorize, /token, /register, /revoke, plus the email
+# sign-in pages under /oauth/. See src/mcp_oauth.py.
+if not MCP_AUTH_DISABLED:
+    app.router.routes.extend(mcp_oauth.oauth_routes())
+    app.include_router(mcp_oauth.router)
 
 # --- Mount MCP server ---
 # Streamable HTTP endpoint: /mcp  (configure this URL in your MCP client).
