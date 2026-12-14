@@ -95,6 +95,7 @@ from src.mcp_server import mcp, MCP_AUTH_DISABLED
 from src.mcp_context import mcp_api_key
 from src import mcp_oauth
 from src import billing
+from src import credits
 
 logger = logging.getLogger(__name__)
 
@@ -327,19 +328,47 @@ def _subscriber_for_key(api_key: str) -> Optional[str]:
     return billing.subscriber_for_api_key(api_key)
 
 
-def _require_subscriber_balance(session: Session, user_id: str, endpoint: str, kind: str) -> None:
-    """Turn a subscriber away BEFORE the analysis runs if they have nothing left."""
-    ok, _remaining, reason = billing.precheck(session, user_id)
+def _require_subscriber_balance(session: Session, user_id: str, endpoint: str, kind: str,
+                                credits_needed: int = 1) -> None:
+    """Turn a subscriber away BEFORE the analysis runs if they don't have the credits for it."""
+    ok, _remaining, reason = billing.precheck(session, user_id, credits_needed)
     if not ok:
         log_analysis(session, billing.credit_key(user_id), endpoint, kind, 0, "quota_exceeded")
         raise HTTPException(status_code=402, detail=reason)
 
 
+def _chat_credits_due(user_id: Optional[str], history) -> int:
+    """Rule of 10 for chat: turns 1-10 free, then 1 credit at turns 11, 21, ... Turns away a
+    subscriber who owes a credit and has none (402). Returns the credits to charge after the
+    reply succeeds (0 for free turns, non-subscribers, dev mode and smoke-test accounts)."""
+    if not user_id or _dev_mode_enabled():
+        return 0
+    due = credits.chat_turn_credit(credits.count_user_turns(history) + 1)
+    if due and not billing.is_exempt(user_id):
+        with Session(engine) as session:
+            ok, _remaining, reason = billing.precheck(session, user_id, due)
+        if not ok:
+            raise HTTPException(status_code=402, detail=reason)
+    return due
+
+
+def _charge_chat(user_id: Optional[str], due: int) -> dict:
+    """After a successful chat reply: charge what _chat_credits_due said. Returns the
+    credits_used / credits_remaining fields for the response (empty for non-subscribers)."""
+    if not user_id:
+        return {}
+    with Session(engine) as session:
+        charged, remaining = billing.charge(session, user_id, due) if due else (0, billing.remaining_analyses(session, user_id))
+        if charged:
+            log_analysis(session, billing.credit_key(user_id), "/chat", "chat", charged, "success")
+    return {"credits_used": charged, "credits_remaining": remaining}
+
+
 def _charge_subscriber(session: Session, user_id: str, endpoint: str, kind: str,
-                       details: Optional[dict] = None) -> tuple[int, int]:
-    """Charge one analysis after success. Returns (used, limit) shaped like the per-key numbers
-    the older responses report, so that limit - used = analyses remaining."""
-    charged, remaining = billing.charge(session, user_id)
+                       details: Optional[dict] = None, credits_used: int = 1) -> tuple[int, int]:
+    """Charge credits after success. Returns (used, limit) shaped like the per-key numbers the
+    older responses report, so that limit - used = credits remaining."""
+    charged, remaining = billing.charge(session, user_id, credits_used)
     log_analysis(session, billing.credit_key(user_id), endpoint, kind, charged, "success", details)
     return charged, charged + remaining
 
@@ -691,6 +720,9 @@ class UnifiedAskResponse(BaseModel):
     usage: Optional[dict] = None
     error: Optional[str] = None
     kb_version: Optional[str] = None
+    # Credits charged for this request and left afterwards (rule of 10; see src/credits.py).
+    credits_used: Optional[int] = None
+    credits_remaining: Optional[int] = None
 
 
 # --- Endpoints ---
@@ -841,7 +873,9 @@ async def analyze(
             # 8. Increment usage after successful analysis
             logger.info("[/analyze] incrementing usage")
             if _sub_id is not None:
-                new_usage, limit = _charge_subscriber(session, _sub_id, "/analyze", "single_image")
+                new_usage, limit = _charge_subscriber(
+                    session, _sub_id, "/analyze", "single_image",
+                    credits_used=credits.credits_for_screens(credits.screens_for_image_bytes(contents)))
             else:
                 new_usage = increment_usage(session, api_key, 1, MONTHLY_LIMIT)
                 log_analysis(session, api_key, "/analyze", "single_image", 1, "success")
@@ -1017,7 +1051,8 @@ async def analyze_multi(
         # 3. Check quota (each image costs 1 credit)
         _sub_id = _subscriber_for_key(api_key)
         if _sub_id is not None:
-            _require_subscriber_balance(session, _sub_id, "/analyze-multi", "multi_image")
+            _require_subscriber_balance(session, _sub_id, "/analyze-multi", "multi_image",
+                                        credits.credits_for_screens(len(images)))
         limit = get_monthly_limit(session, api_key, MONTHLY_LIMIT)
         current_usage = get_usage(session, api_key)
         credits_needed = len(images)
@@ -1058,8 +1093,10 @@ async def analyze_multi(
 
             # 7. Increment usage
             if _sub_id is not None:
-                new_usage, limit = _charge_subscriber(session, _sub_id, "/analyze-multi", "multi_image",
-                                                      {"image_count": len(images)})
+                new_usage, limit = _charge_subscriber(
+                    session, _sub_id, "/analyze-multi", "multi_image", {"image_count": len(images)},
+                    credits_used=credits.credits_for_screens(
+                        sum(credits.screens_for_image_path(p) for p in tmp_paths)))
             else:
                 new_usage = increment_usage(session, api_key, credits_needed, MONTHLY_LIMIT)
                 log_analysis(session, api_key, "/analyze-multi", "multi_image", credits_needed, "success",
@@ -1168,7 +1205,8 @@ async def analyze_video(
 
             _sub_id = _subscriber_for_key(api_key)
             if _sub_id is not None:
-                _require_subscriber_balance(session, _sub_id, "/analyze-video", "video")
+                _require_subscriber_balance(session, _sub_id, "/analyze-video", "video",
+                                            credits.credits_for_screens(frames_to_use))
             limit = get_monthly_limit(session, api_key, MONTHLY_LIMIT)
             current_usage = get_usage(session, api_key)
             if _sub_id is None and current_usage + frames_to_use > limit:
@@ -1190,7 +1228,8 @@ async def analyze_video(
             actual_frames = result.get("successful_count", frames_to_use)
             if _sub_id is not None:
                 new_usage, limit = _charge_subscriber(session, _sub_id, "/analyze-video", "video",
-                                                      {"frame_count": actual_frames})
+                                                      {"frame_count": actual_frames},
+                                                      credits_used=credits.credits_for_screens(actual_frames))
             else:
                 new_usage = increment_usage(session, api_key, actual_frames, MONTHLY_LIMIT)
                 log_analysis(session, api_key, "/analyze-video", "video", actual_frames, "success",
@@ -1629,7 +1668,8 @@ async def analyze_figma(
                 # Check quota
                 _sub_id = _subscriber_for_key(api_key)
                 if _sub_id is not None:
-                    _require_subscriber_balance(session, _sub_id, "/analyze-figma", "figma")
+                    _require_subscriber_balance(session, _sub_id, "/analyze-figma", "figma",
+                                                credits.credits_for_screens(credits.screens_for_figma_frames(frames)))
                 limit = get_monthly_limit(session, api_key, MONTHLY_LIMIT)
                 current_usage = get_usage(session, api_key)
                 if _sub_id is None and current_usage + frame_count > limit:
@@ -1671,7 +1711,8 @@ async def analyze_figma(
                 # Increment usage
                 if _sub_id is not None:
                     _charge_subscriber(session, _sub_id, "/analyze-figma", "figma",
-                                       {"frame_count": frame_count, "file_name": figma_result["file_info"]["name"]})
+                                       {"frame_count": frame_count, "file_name": figma_result["file_info"]["name"]},
+                                       credits_used=credits.credits_for_screens(credits.screens_for_figma_frames(frames)))
                 else:
                     new_usage = increment_usage(session, api_key, frame_count, MONTHLY_LIMIT)
                     log_analysis(session, api_key, "/analyze-figma", "figma", frame_count, "success",
@@ -1894,7 +1935,8 @@ async def analyze_url(
                 pages_analyzed = len(site_pages)
                 if _sub_id is not None:
                     _charge_subscriber(session, _sub_id, "/analyze-url", "url",
-                                       {"pages_analyzed": pages_analyzed, "url": url})
+                                       {"pages_analyzed": pages_analyzed, "url": url},
+                                       credits_used=credits.credits_for_screens(pages_analyzed))
                 else:
                     new_usage = increment_usage(session, api_key, pages_analyzed, MONTHLY_LIMIT)
                     log_analysis(session, api_key, "/analyze-url", "url", pages_analyzed, "success",
@@ -2074,7 +2116,9 @@ async def analyze_pdf(
             # Check quota
             _sub_id = _subscriber_for_key(api_key)
             if _sub_id is not None:
-                _require_subscriber_balance(session, _sub_id, "/analyze-pdf", "pdf")
+                _require_subscriber_balance(session, _sub_id, "/analyze-pdf", "pdf",
+                                            credits.credits_for_screens(
+                                                credits.screens_for_pdf_path(tmp_path, pages_to_analyze)))
             limit = get_monthly_limit(session, api_key, MONTHLY_LIMIT)
             current_usage = get_usage(session, api_key)
             if _sub_id is None and current_usage + pages_to_analyze > limit:
@@ -2104,7 +2148,9 @@ async def analyze_pdf(
             actual_pages = result.get('pages_analyzed', pages_to_analyze)
             if _sub_id is not None:
                 new_usage, limit = _charge_subscriber(session, _sub_id, "/analyze-pdf", "pdf",
-                                                      {"pages_analyzed": actual_pages, "file_name": file.filename})
+                                                      {"pages_analyzed": actual_pages, "file_name": file.filename},
+                                                      credits_used=credits.credits_for_screens(
+                                                          credits.screens_for_pdf_path(tmp_path, actual_pages)))
             else:
                 new_usage = increment_usage(session, api_key, actual_pages, MONTHLY_LIMIT)
                 log_analysis(session, api_key, "/analyze-pdf", "pdf", actual_pages, "success",
@@ -2391,14 +2437,17 @@ async def api_chat(
             detail="Chat service not configured. Missing ANTHROPIC_API_KEY.",
         )
 
+    _chat_user = str(user.get("id") or user.get("userId", "")) or None
+    _due = _chat_credits_due(_chat_user, request.conversationHistory)
     try:
         result = chat_svc.handle_chat(
             request.message, request.conversationHistory
         )
-        return result
     except Exception as e:
         logger.error("Chat error: %s", e)
         raise _friendly_api_error(e)
+    _charge_chat(_chat_user, _due)
+    return result
 
 
 def _webp_to_png(data: bytes) -> bytes:
@@ -2412,29 +2461,70 @@ def _webp_to_png(data: bytes) -> bytes:
     return buf.getvalue()
 
 
-_ask_charges: contextvars.ContextVar = contextvars.ContextVar("ask_charges", default=None)
+_ask_billing: contextvars.ContextVar = contextvars.ContextVar("ask_billing", default=None)
+
+
+def _note_ask_screens(screens: int) -> None:
+    """A branch of /api/ask that only learns the real screen count later (Figma flow, URL crawl)
+    records it here; after success the wrapper charges any extra credits it implies."""
+    state = _ask_billing.get()
+    if state is not None:
+        state["screens"] = int(screens)
+
+
+async def _measure_upload_screens(files) -> int:
+    """Screens in the uploaded files, by size (see src/credits.py). Leaves each file rewound."""
+    total = 0
+    for f in files or []:
+        data = await f.read()
+        await f.seek(0)
+        ct = (f.content_type or "").lower()
+        if ct == "application/pdf" or (f.filename or "").lower().endswith(".pdf"):
+            total += credits.screens_for_pdf_bytes(data, max_pages=20)
+        else:
+            total += credits.screens_for_image_bytes(data)
+    return max(1, total)
 
 
 def _refund_ask_on_failure(fn):
-    """Charge only for analyses that succeed: /api/ask takes one analysis before it runs (so two
-    tabs can't both spend the last one); if the request then fails, give it back."""
+    """Charge only for work that succeeds. /api/ask takes the credits it can measure before it runs
+    (so two tabs can't both spend the last one); if the request fails it gives them back. When the
+    real size is only known later (Figma flow, URL crawl), it charges the difference after success.
+    Successful results report credits_used and credits_remaining."""
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
-        charges: list = []
-        token = _ask_charges.set(charges)
+        state = {"user_id": None, "allocations": [], "credits": 0, "screens": None}
+        token = _ask_billing.set(state)
         try:
-            return await fn(*args, **kwargs)
-        except BaseException:
-            for user_id, source in charges:
+            try:
+                result = await fn(*args, **kwargs)
+            except BaseException:
+                for alloc in state["allocations"]:
+                    try:
+                        with Session(engine) as session:
+                            billing.give_back(session, state["user_id"], alloc)
+                        logger.info("[billing] request failed — gave back credits to user %s", state["user_id"])
+                    except Exception:
+                        logger.exception("[billing] could not give back credits to user %s", state["user_id"])
+                raise
+            user_id = state["user_id"]
+            if user_id:
                 try:
                     with Session(engine) as session:
-                        billing.give_back(session, user_id, source)
-                    logger.info("[billing] analysis failed — gave back 1 to user %s", user_id)
+                        if state["screens"] is not None:
+                            extra = credits.credits_for_screens(state["screens"]) - state["credits"]
+                            if extra > 0:
+                                charged, _ = billing.charge(session, user_id, extra)
+                                state["credits"] += charged
+                        remaining = billing.remaining_analyses(session, user_id)
+                    if isinstance(result, dict):
+                        result.setdefault("credits_used", state["credits"])
+                        result.setdefault("credits_remaining", remaining)
                 except Exception:
-                    logger.exception("[billing] could not give back analysis to user %s", user_id)
-            raise
+                    logger.exception("[billing] could not settle credits for user %s", user_id)
+            return result
         finally:
-            _ask_charges.reset(token)
+            _ask_billing.reset(token)
     return wrapper
 
 
@@ -2507,21 +2597,37 @@ async def unified_ask(
                 detail="PDF analysis is not available on this server. Please upload PNG, JPG, or WEBP images instead.",
             )
 
-    # For analysis requests, check subscription and consume a token
-    # Skip in dev mode (DEV_MODE=true in .env) or for smoke-test user IDs (SMOKE_TEST_USER_IDS env var)
+    # Charge credits by the rule of 10 (src/credits.py): analyses by measured screen count, chat
+    # from its 11th turn. Skipped in dev mode and for smoke-test user IDs (SMOKE_TEST_USER_IDS).
     _dev_mode = os.environ.get("DEV_MODE", "false").lower() in ("true", "1", "yes")
     _smoke_users = {u.strip() for u in os.environ.get("SMOKE_TEST_USER_IDS", "").split(",") if u.strip()}
-    if intent.mode in (IntentMode.ANALYSIS, IntentMode.HYBRID, IntentMode.URL_ANALYSIS) and not _dev_mode:
+    _is_analysis = intent.mode in (IntentMode.ANALYSIS, IntentMode.HYBRID, IntentMode.URL_ANALYSIS)
+    if (_is_analysis or intent.mode == IntentMode.CHAT) and not _dev_mode:
         user_id = str(user.get("id") or user.get("userId", ""))
         if user_id not in _smoke_users:
-            with Session(engine) as session:
-                allowed, reason, _source = billing.take_upfront(session, user_id)
-            if not allowed:
-                raise HTTPException(status_code=402, detail=reason)
-            # If the analysis below fails, _refund_ask_on_failure gives this one back.
-            _charges = _ask_charges.get()
-            if _charges is not None:
-                _charges.append((user_id, _source))
+            _billing_state = _ask_billing.get()
+            if intent.mode == IntentMode.CHAT:
+                try:
+                    _hist = json.loads(conversation_history) if conversation_history else []
+                except (json.JSONDecodeError, TypeError):
+                    _hist = []
+                _credits_due = credits.chat_turn_credit(credits.count_user_turns(_hist) + 1)
+            else:
+                _screens = await _measure_upload_screens(files) if files else 1
+                _credits_due = credits.credits_for_screens(_screens)
+                if _billing_state is not None:
+                    _billing_state["screens"] = _screens
+            if _credits_due > 0:
+                with Session(engine) as session:
+                    allowed, reason, _alloc = billing.take_upfront(session, user_id, _credits_due)
+                if not allowed:
+                    raise HTTPException(status_code=402, detail=reason)
+                # If the work below fails, _refund_ask_on_failure gives these back.
+                if _billing_state is not None:
+                    _billing_state["allocations"].append(_alloc)
+                    _billing_state["credits"] += _credits_due
+            if _billing_state is not None:
+                _billing_state["user_id"] = user_id
 
     if intent.mode == IntentMode.CHAT:
         # --- Pure chat ---
@@ -2607,6 +2713,7 @@ async def unified_ask(
                         max_frames=MAX_FLOW_SCREENS
                     )
                     _frames = _figma_result['frames']
+                    _note_ask_screens(credits.screens_for_figma_frames(_frames))
                     _total_frames = _figma_result.get('total_frames', len(_frames))
                     # Truncate-with-notice (NOT hard-reject): a real Figma file the user didn't
                     # curate for this run routinely has far more than MAX_FLOW_SCREENS frames, so
@@ -3049,6 +3156,7 @@ async def unified_ask(
 
                 if not site_pages:
                     raise HTTPException(status_code=400, detail="No screenshots captured during crawl")
+                _note_ask_screens(len(site_pages))  # 1 screen per crawled page
 
                 user_context = {
                     "users": users or "General users",
@@ -3115,7 +3223,7 @@ async def report_chat(request: ReportChatRequest):
 
     Accepts the report markdown + prior conversation + a new user message.
     Returns a grounded response without re-running analysis.
-    Does not consume usage credits.
+    Credits: a subscriber's first 10 turns are free, then 1 credit per 10 turns (src/credits.py).
     """
     # The literal "dev-mode" key used to bypass this check even in production. Now only a server
     # running with DEV_MODE=true skips it; everyone else needs a valid key or WordPress login token.
@@ -3130,6 +3238,10 @@ async def report_chat(request: ReportChatRequest):
 
     if len(request.message) > 2000:
         raise HTTPException(status_code=400, detail="Message too long (max 2000 characters)")
+
+    # Rule of 10: a subscriber's first 10 turns about a report are free, then 1 credit per 10.
+    _chat_user = _subscriber_for_key(request.api_key)
+    _due = _chat_credits_due(_chat_user, request.conversation)
 
     anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not anthropic_key:
@@ -3192,7 +3304,8 @@ async def report_chat(request: ReportChatRequest):
 
         # Robust to a leading thinking block (a thinking-on model would put it at content[0]).
         _text = next((b.text for b in response.content if getattr(b, "type", None) == "text"), "")
-        return {"success": True, "response": _text}
+        _credit_fields = _charge_chat(_chat_user, _due)
+        return {"success": True, "response": _text, **_credit_fields}
 
     except Exception as e:
         logger.error(f"Report chat error: {e}")

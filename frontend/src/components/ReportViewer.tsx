@@ -276,7 +276,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
       {showUsageInfo && usage && (
         <div className={styles.usageInfo}>
           <span>
-            {usage.remaining} of {usage.limit} analyses remaining this month
+            {usage.remaining} of {usage.limit} credits remaining this month
           </span>
         </div>
       )}

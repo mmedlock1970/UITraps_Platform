@@ -57,7 +57,7 @@ def test_consume_monthly_then_purchased_and_refund_to_same_pool(db):
     ok2, _, src2 = subs.consume_analysis(db, "500")
     assert (ok, src1, ok2, src2) == (True, "monthly", True, "purchased")
     ok3, reason, _ = subs.consume_analysis(db, "500")
-    assert not ok3 and "out of analyses" in reason
+    assert not ok3 and "out of credits" in reason
     subs.refund_analysis(db, "500", src2)
     db.refresh(row)
     assert (row.monthly_used, row.bonus_tokens) == (1, 1)
@@ -70,7 +70,7 @@ def test_check_and_consume_token_unchanged_for_existing_callers(db):
     _sub(db, limit=1)
     assert subs.check_and_consume_token(db, "500") == (True, "ok")
     ok, reason = subs.check_and_consume_token(db, "500")
-    assert not ok and "out of analyses" in reason
+    assert not ok and "out of credits" in reason
     assert subs.check_and_consume_token(db, "nobody") == (False, "No active subscription found.")
 
 
@@ -83,8 +83,8 @@ def test_inactive_subscription_is_refused(db):
 def test_smoke_test_accounts_are_never_charged(db, monkeypatch):
     row = _sub(db, limit=1)
     monkeypatch.setenv("SMOKE_TEST_USER_IDS", "4,500")
-    assert billing.charge(db, "500") == (0, 1)
-    assert billing.take_upfront(db, "500") == (True, "ok", None)
+    assert billing.charge(db, "500", 2) == (0, 1)
+    assert billing.take_upfront(db, "500", 3) == (True, "ok", None)
     db.refresh(row)
     assert row.monthly_used == 0
 
@@ -105,17 +105,17 @@ def test_credit_key_prefix_matches_connector_sign_in():
 # ── Older routes called with the subscriber's login token ─────────────────────
 
 def test_older_routes_turn_away_subscriber_with_nothing_left(monkeypatch):
-    monkeypatch.setattr(billing, "precheck", lambda s, uid: (False, 0, "You're out of analyses"))
+    monkeypatch.setattr(billing, "precheck", lambda s, uid, n=1: (False, 0, "You're out of credits"))
     logged = []
     monkeypatch.setattr(app_module, "log_analysis", lambda *a, **k: logged.append(a))
     with pytest.raises(HTTPException) as ei:
         app_module._require_subscriber_balance(None, "106", "/analyze-figma", "figma")
-    assert ei.value.status_code == 402 and "out of analyses" in ei.value.detail
+    assert ei.value.status_code == 402 and "out of credits" in ei.value.detail
     assert logged[0][1] == "wp-user:106"   # logged under the subscriber, never the login token
 
 
 def test_older_routes_charge_one_analysis_after_success(monkeypatch):
-    monkeypatch.setattr(billing, "charge", lambda s, uid: (1, 4))
+    monkeypatch.setattr(billing, "charge", lambda s, uid, n=1: (n, 4))
     monkeypatch.setattr(app_module, "log_analysis", lambda *a, **k: None)
     used, limit = app_module._charge_subscriber(None, "106", "/analyze-pdf", "pdf")
     assert (used, limit - used) == (1, 4)
@@ -144,30 +144,41 @@ class _NoDbSession:
 def test_api_ask_refunds_when_analysis_fails(monkeypatch):
     given_back = []
     monkeypatch.setattr(app_module, "Session", _NoDbSession)
-    monkeypatch.setattr(billing, "give_back", lambda s, uid, src: given_back.append((uid, src)))
+    monkeypatch.setattr(billing, "give_back", lambda s, uid, alloc: given_back.append((uid, alloc)))
 
     @app_module._refund_ask_on_failure
     async def failing():
-        app_module._ask_charges.get().append(("106", "monthly"))
+        state = app_module._ask_billing.get()
+        state["user_id"] = "106"
+        state["allocations"].append({"monthly": 2, "purchased": 0})
+        state["credits"] += 2
         raise HTTPException(status_code=500, detail="Analysis failed")
 
     with pytest.raises(HTTPException):
         asyncio.run(failing())
-    assert given_back == [("106", "monthly")]
+    assert given_back == [("106", {"monthly": 2, "purchased": 0})]
 
 
-def test_api_ask_keeps_charge_when_analysis_succeeds(monkeypatch):
-    given_back = []
+def test_api_ask_success_keeps_charge_tops_up_and_reports(monkeypatch):
+    """A Figma flow measured at 25 screens after export: 1 credit taken up front, 2 more after."""
+    given_back, extra = [], []
     monkeypatch.setattr(app_module, "Session", _NoDbSession)
-    monkeypatch.setattr(billing, "give_back", lambda s, uid, src: given_back.append((uid, src)))
+    monkeypatch.setattr(billing, "give_back", lambda s, uid, alloc: given_back.append(alloc))
+    monkeypatch.setattr(billing, "charge", lambda s, uid, n: extra.append(n) or (n, 7))
+    monkeypatch.setattr(billing, "remaining_analyses", lambda s, uid: 7)
 
     @app_module._refund_ask_on_failure
     async def ok():
-        app_module._ask_charges.get().append(("106", "monthly"))
+        state = app_module._ask_billing.get()
+        state["user_id"] = "106"
+        state["allocations"].append({"monthly": 1})
+        state["credits"] += 1
+        app_module._note_ask_screens(25)
         return {"success": True}
 
-    assert asyncio.run(ok()) == {"success": True}
-    assert given_back == []
+    out = asyncio.run(ok())
+    assert given_back == [] and extra == [2]
+    assert out == {"success": True, "credits_used": 3, "credits_remaining": 7}
 
 
 def test_api_ask_route_keeps_its_parameters():
@@ -256,3 +267,39 @@ def test_expired_webhook_ends_connector_sessions(monkeypatch):
     r = c.post("/api/webhook/subscription", json={"event": "cancelled", "user_id": "501"},
                headers={"X-Webhook-Secret": "s3cret"})
     assert r.status_code == 200 and revoked == ["500"]
+
+
+# ── Multi-credit balance ──────────────────────────────────────────────────────
+
+def test_consume_credits_all_or_nothing_across_pools_and_refund(db):
+    row = _sub(db, limit=5, used=3, bonus=4)          # 2 monthly + 4 purchased = 6
+    ok, reason, _ = subs.consume_credits(db, "500", 7)
+    assert not ok and "needs 7 credits and you have 6" in reason
+    ok, _, alloc = subs.consume_credits(db, "500", 3)
+    assert ok and alloc == {"monthly": 2, "purchased": 1}
+    db.refresh(row)
+    assert (row.monthly_used, row.bonus_tokens) == (5, 3)
+    subs.refund_credits(db, "500", alloc)
+    db.refresh(row)
+    assert (row.monthly_used, row.bonus_tokens) == (3, 4)
+
+
+def test_charge_after_success_takes_what_is_left_never_more(db, monkeypatch):
+    monkeypatch.delenv("SMOKE_TEST_USER_IDS", raising=False)
+    _sub(db, limit=1, used=0, bonus=0)
+    assert billing.charge(db, "500", 3) == (1, 0)
+
+
+# ── Chat: first 10 turns free, then 1 credit per 10 ───────────────────────────
+
+def test_chat_credits_due_turns_away_when_owed_and_empty(monkeypatch):
+    monkeypatch.setenv("DEV_MODE", "false")
+    monkeypatch.setattr(billing, "is_exempt", lambda uid: False)
+    monkeypatch.setattr(app_module, "Session", _NoDbSession)
+    monkeypatch.setattr(billing, "precheck", lambda s, uid, n: (False, 0, "You're out of credits"))
+    ten_turns = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}] * 10
+    assert app_module._chat_credits_due("106", ten_turns[:18]) == 0     # 10th turn: free
+    with pytest.raises(HTTPException) as ei:
+        app_module._chat_credits_due("106", ten_turns)                  # 11th turn: 1 credit
+    assert ei.value.status_code == 402
+    assert app_module._chat_credits_due(None, ten_turns) == 0           # not a subscriber

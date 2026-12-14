@@ -269,11 +269,11 @@ def test_shared_allowance_draws_from_website_pool(client, wp):
     try:
         # Checking the balance costs nothing; only a successful analysis is charged.
         assert mcp_server._precheck(5) == (True, "")
-        assert mcp_server._commit(5) == {"credits_used": 1, "credits_remaining": 1}  # 5 images = 1 analysis
+        assert mcp_server._commit(5) == {"credits_used": 1, "credits_remaining": 1}  # 5 screens = 1 credit (rule of 10)
         assert mcp_server._precheck(1) == (True, "")
         assert mcp_server._commit(1) == {"credits_used": 1, "credits_remaining": 0}
         ok, reason = mcp_server._precheck(1)
-        assert not ok and "out of analyses" in reason
+        assert not ok and "out of credits" in reason
     finally:
         mcp_api_key.reset(tok)
     wp["limit"] = 100

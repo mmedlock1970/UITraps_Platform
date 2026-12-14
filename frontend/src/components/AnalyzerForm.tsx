@@ -353,7 +353,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
         </div>
         {monthlyLeft != null && purchasedLeft != null && (
           <div className={styles.usagePanel}>
-            <span className={styles.usageHeading}>Analyses Remaining</span>
+            <span className={styles.usageHeading}>Credits Remaining</span>
             <div className={styles.usageRow}>
               <span className={styles.usageRowText}>
                 <span className={styles.usageRowLabel}>This month</span>

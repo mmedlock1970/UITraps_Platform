@@ -10,7 +10,7 @@ Authentication: Authorization: Bearer <credential> header, validated by the midd
   Fails closed: nothing else is accepted in production.
 
 Billing: subscribers draw from the SAME balance as the website analyzer (monthly allowance,
-  then purchased extras): 1 per analysis, whatever its size. Charged only after the analysis
+  then purchased extras), by the rule of 10: 1 credit per 10 screens, measured by size. Charged only after the analysis
   succeeds; every result reports credits_used and credits_remaining. See src/billing.py.
   Plain API keys keep their per-key pool (1 per image/frame/page) in usage_service.py.
 
@@ -56,8 +56,8 @@ mcp = FastMCP(
         "Analyze UI designs for usability issues using the proprietary UI Tenets & Traps "
         "framework. Always provide 'users' (who uses the interface) and 'tasks' (what "
         "they are trying to accomplish) for the most accurate analysis. All analysis "
-        "runs on UITraps servers — no design files are stored. Each analysis uses one "
-        "analysis from your UI Traps balance, charged only when it succeeds."
+        "runs on UITraps servers — no design files are stored. Each analysis costs 1 "
+        "credit per 10 screens from your UI Traps balance, charged only when it succeeds."
     ),
 )
 
@@ -95,13 +95,14 @@ def _subscriber_id() -> "str | None":
     return billing.subscriber_for_credit_key(api_key)
 
 
-def _precheck(credits: int) -> tuple[bool, str]:
+def _precheck(credits: int, screens: "int | None" = None) -> tuple[bool, str]:
     """
     Before running: can the caller afford this analysis? Consumes nothing — we charge only
     after the analysis succeeds (_commit). Returns (ok, error_message).
 
     Subscribers (signed in by email, or using their website login token) share the website's
-    balance: one analysis = 1, whatever its size. Plain API keys use their per-key pool.
+    balance and pay by the rule of 10: credits = screens / 10, rounded up (src/credits.py).
+    Plain API keys use their per-key pool (`credits` units).
     """
     from sqlmodel import Session
     from .database import engine
@@ -114,8 +115,10 @@ def _precheck(credits: int) -> tuple[bool, str]:
     user_id = _subscriber_id()
     if user_id is not None:
         from . import billing
+        from .credits import credits_for_screens
         with Session(engine) as session:
-            ok, _remaining, reason = billing.precheck(session, user_id)
+            ok, _remaining, reason = billing.precheck(
+                session, user_id, credits_for_screens(screens if screens is not None else credits))
         return (True, "") if ok else (False, reason)
 
     monthly_limit = int(os.environ.get("MONTHLY_LIMIT", "20"))
@@ -131,7 +134,7 @@ def _precheck(credits: int) -> tuple[bool, str]:
     return True, ""
 
 
-def _commit(credits: int) -> dict:
+def _commit(credits: int, screens: "int | None" = None) -> dict:
     """
     After a successful analysis: charge it. Returns the fields every result reports:
     credits_used and credits_remaining.
@@ -144,8 +147,10 @@ def _commit(credits: int) -> dict:
     user_id = _subscriber_id()
     if user_id is not None:
         from . import billing
+        from .credits import credits_for_screens
         with Session(engine) as session:
-            charged, remaining = billing.charge(session, user_id)
+            charged, remaining = billing.charge(
+                session, user_id, credits_for_screens(screens if screens is not None else credits))
             log_analysis(session, api_key, "/mcp", "mcp_tool", charged, "success")
         return {"credits_used": charged, "credits_remaining": remaining}
 
@@ -191,7 +196,7 @@ def analyze_screenshots(
     """
     Analyze UI screenshots for usability traps (1–10 images).
 
-    Costs 1 analysis from a subscriber's balance (API keys: 1 credit per image). Provide base64-encoded PNG or JPEG screenshots.
+    Costs 1 credit per 10 screens (by size) from a subscriber's balance (API keys: 1 credit per image). Provide base64-encoded PNG or JPEG screenshots.
     Data-URI format ("data:image/png;base64,...") is also accepted.
 
     Args:
@@ -211,15 +216,17 @@ def analyze_screenshots(
     if not 1 <= count <= 10:
         return {"error": "Provide between 1 and 10 images."}
 
-    ok, err = _precheck(count)
-    if not ok:
-        return {"error": err}
-
     tmp_paths = []
     try:
         for b64 in images_base64:
             cleaned, suffix = _image_suffix(b64)
             tmp_paths.append(_b64_to_temp(cleaned, suffix))
+
+        from .credits import screens_for_image_path
+        screens = sum(screens_for_image_path(p) for p in tmp_paths)
+        ok, err = _precheck(count, screens)
+        if not ok:
+            return {"error": err}
 
         user_context = {
             "users": users,
@@ -234,7 +241,7 @@ def analyze_screenshots(
             "report_html": result.get("html", ""),
             "statistics": result.get("statistics", {}),
             "frame_count": result.get("frame_count", count),
-            **_commit(count),
+            **_commit(count, screens),
         }
 
     except Exception as e:
@@ -261,7 +268,7 @@ def analyze_figma(
     """
     Analyze a Figma file for UI usability traps.
 
-    Exports frames from Figma and analyzes each screen. Costs 1 analysis from a subscriber's balance (API keys: 1 credit per frame).
+    Exports frames from Figma and analyzes each screen. Costs 1 credit per 10 screens (by size) from a subscriber's balance (API keys: 1 credit per frame).
     Prototype flows are analyzed for multi-screen trap detection.
     Requires FIGMA_TOKEN to be configured on the UITraps server.
 
@@ -300,7 +307,9 @@ def analyze_figma(
             if frame_count == 0:
                 return {"error": "No frames could be exported from the Figma file."}
 
-            ok, err = _precheck(frame_count)
+            from .credits import screens_for_figma_frames
+            screens = screens_for_figma_frames(frames)
+            ok, err = _precheck(frame_count, screens)
             if not ok:
                 return {"error": err}
 
@@ -329,7 +338,7 @@ def analyze_figma(
                 "site_summary": result.get("site_summary", {}),
                 "pages_analyzed": len(pages),
                 "file_name": file_name,
-                **_commit(frame_count),
+                **_commit(frame_count, screens),
             }
 
     except Exception as e:
@@ -349,7 +358,7 @@ def analyze_pdf(
     """
     Analyze a PDF document for usability traps.
 
-    Converts each PDF page to an image and analyzes it. Costs 1 analysis from a subscriber's balance (API keys: 1 credit per page).
+    Converts each PDF page to an image and analyzes it. Costs 1 credit per 10 screens (by size) from a subscriber's balance (API keys: 1 credit per page).
     Works well for forms, reports, presentations, and document-based interfaces.
 
     Args:
@@ -379,7 +388,8 @@ def analyze_pdf(
         pdf_info = pdf_analyzer.get_pdf_info(tmp_path)
         pages_to_analyze = min(pdf_info["page_count"], max_pages)
 
-        ok, err = _precheck(pages_to_analyze)
+        from .credits import screens_for_pdf_path
+        ok, err = _precheck(pages_to_analyze, screens_for_pdf_path(tmp_path, pages_to_analyze))
         if not ok:
             return {"error": err}
 
@@ -398,7 +408,7 @@ def analyze_pdf(
             "report_markdown": result.get("markdown", ""),
             "statistics": result.get("statistics", {}),
             "pages_analyzed": actual_pages,
-            **_commit(actual_pages),
+            **_commit(actual_pages, screens_for_pdf_path(tmp_path, actual_pages)),
         }
 
     except Exception as e:
@@ -427,7 +437,7 @@ def analyze_video(
     Analyze a screen recording for UI usability traps.
 
     Extracts key frames from the video where the UI changes and analyzes each.
-    Costs 1 analysis from a subscriber's balance (API keys: 1 credit per extracted frame). Requires FFmpeg on the server.
+    Costs 1 credit per 10 screens (by size) from a subscriber's balance (API keys: 1 credit per extracted frame). Requires FFmpeg on the server.
 
     Args:
         video_base64: Base64-encoded video file (MP4, MOV, or WebM).

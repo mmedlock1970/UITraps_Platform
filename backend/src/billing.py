@@ -10,8 +10,9 @@ they run the analysis:
   - through the connector (MCP), after signing in with their email.
 
 Rules:
-  - One analysis costs 1 (sizing by screen count is a later step).
-  - Charge only after the analysis succeeds; if one is taken up front, give it back on failure.
+  - Costs are in credits, by the rule of 10 (see credits.py): up to 10 screens = 1 credit;
+    a chat's first 10 turns are free, then 1 credit per 10 turns.
+  - Charge only after the work succeeds; if credits are taken up front, give them back on failure.
   - People listed in SMOKE_TEST_USER_IDS (our own test accounts) are never charged.
 
 Plain API keys (not subscribers) keep their separate per-key pool in usage_service.py.
@@ -24,12 +25,11 @@ from sqlmodel import Session
 
 from .subscription_service import (
     check_balance,
-    consume_analysis,
+    consume_credits,
     refund_analysis,
+    refund_credits,
     remaining_analyses,
 )
-
-ANALYSIS_COST = 1
 
 # Same prefix mcp_oauth uses for a signed-in subscriber's connector identity.
 CREDIT_KEY_PREFIX = "wp-user:"
@@ -65,36 +65,47 @@ def subscriber_for_credit_key(key: str) -> Optional[str]:
     return None
 
 
-def precheck(session: Session, user_id: str) -> tuple[bool, int, str]:
-    """Before running: is there at least one analysis left? Consumes nothing.
+def precheck(session: Session, user_id: str, credits: int = 1) -> tuple[bool, int, str]:
+    """Before running: does the subscriber have `credits` left? Consumes nothing.
 
     Returns (allowed, remaining, reason).
     """
     if is_exempt(user_id):
         return True, remaining_analyses(session, user_id), "ok"
-    return check_balance(session, user_id)
+    return check_balance(session, user_id, credits)
 
 
-def charge(session: Session, user_id: str) -> tuple[int, int]:
-    """After a successful analysis: take one from the balance.
+def charge(session: Session, user_id: str, credits: int = 1) -> tuple[int, int]:
+    """After a successful analysis: take `credits` from the balance.
 
-    Returns (charged, remaining). Never raises for an empty balance: the analysis already ran
-    and was delivered, so a race that emptied the balance in between is not the user's problem.
+    Returns (charged, remaining). Never raises for a short balance: the work already ran and was
+    delivered, so if the balance ran short in between we take what is there, not more.
     """
-    if is_exempt(user_id):
+    credits = max(0, int(credits))
+    if credits == 0 or is_exempt(user_id):
         return 0, remaining_analyses(session, user_id)
-    ok, _reason, _source = consume_analysis(session, user_id)
-    return (ANALYSIS_COST if ok else 0), remaining_analyses(session, user_id)
+    ok, _reason, _alloc = consume_credits(session, user_id, credits)
+    if ok:
+        return credits, remaining_analyses(session, user_id)
+    left = remaining_analyses(session, user_id)
+    if left > 0:
+        consume_credits(session, user_id, left)
+        return left, 0
+    return 0, 0
 
 
-def take_upfront(session: Session, user_id: str) -> tuple[bool, str, Optional[str]]:
-    """For routes that must charge before running: take one now; hand `source` to give_back()
-    if the analysis then fails. Returns (allowed, reason, source)."""
+def take_upfront(session: Session, user_id: str, credits: int = 1) -> tuple[bool, str, Optional[dict]]:
+    """For routes that must charge before running: take `credits` now (all or nothing); hand the
+    returned allocation to give_back() if the work then fails. Returns (allowed, reason, allocation)."""
     if is_exempt(user_id):
         return True, "ok", None
-    return consume_analysis(session, user_id)
+    return consume_credits(session, user_id, credits)
 
 
-def give_back(session: Session, user_id: str, source: Optional[str]) -> None:
-    """Undo take_upfront() after a failed analysis."""
-    refund_analysis(session, user_id, source)
+def give_back(session: Session, user_id: str, allocation) -> None:
+    """Undo take_upfront() / charge() after a failed analysis. Accepts the allocation dict
+    (or, from older callers, a single pool name meaning one credit)."""
+    if isinstance(allocation, str):
+        refund_analysis(session, user_id, allocation)
+    elif allocation:
+        refund_credits(session, user_id, allocation)

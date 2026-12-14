@@ -181,13 +181,20 @@ def add_bonus_tokens(session: Session, user_id: str, tokens: int) -> UserSubscri
 NO_SUBSCRIPTION_MSG = "No active subscription found."
 INACTIVE_MSG = "Your subscription is not active. Please renew to continue."
 OUT_OF_ANALYSES_MSG = (
-    "You're out of analyses — your monthly allowance is used up and you have no purchased "
-    "analyses left. Purchase more on your Account page, or wait for next month's reset."
+    "You're out of credits — your monthly credits are used up and you have no purchased "
+    "credits left. Purchase more on your Account page, or wait for next month's reset."
 )
 
-# Where a consumed analysis came from, so a refund can put it back in the same place.
+# Where consumed credits came from, so a refund can put them back in the same place.
 SOURCE_MONTHLY = "monthly"
 SOURCE_PURCHASED = "purchased"
+
+
+def _not_enough_msg(needed: int, left: int) -> str:
+    return (
+        f"This needs {needed} credits and you have {left} left. Purchase more on your Account "
+        "page, or wait for next month's reset."
+    )
 
 
 def _load_usable(session: Session, user_id: str) -> tuple[Optional[UserSubscription], str]:
@@ -206,70 +213,84 @@ def _remaining(sub: UserSubscription) -> int:
     return max(0, sub.monthly_limit - sub.monthly_used) + max(0, sub.bonus_tokens)
 
 
-def check_balance(session: Session, user_id: str) -> tuple[bool, int, str]:
-    """Can this subscriber run one analysis? Consumes nothing.
+def check_balance(session: Session, user_id: str, needed: int = 1) -> tuple[bool, int, str]:
+    """Does this subscriber have `needed` credits? Consumes nothing.
 
-    Returns (allowed, remaining, reason). Used to turn people away BEFORE an analysis runs,
-    for routes that charge only after it succeeds.
+    Returns (allowed, remaining, reason). Used to turn people away BEFORE work runs.
+    (The balance columns are named for "analyses"/"tokens"; the unit is now credits.)
     """
+    needed = max(1, int(needed))
     sub, reason = _load_usable(session, user_id)
     if sub is None:
         return False, 0, reason
     left = _remaining(sub)
     if left < 1:
         return False, 0, OUT_OF_ANALYSES_MSG
+    if left < needed:
+        return False, left, _not_enough_msg(needed, left)
     return True, left, "ok"
 
 
 def remaining_analyses(session: Session, user_id: str) -> int:
-    """Analyses left (monthly + purchased); 0 if no usable subscription. Read-only."""
+    """Credits left (monthly + purchased); 0 if no usable subscription. Read-only."""
     sub, _ = _load_usable(session, user_id)
     return _remaining(sub) if sub is not None else 0
 
 
-def consume_analysis(session: Session, user_id: str) -> tuple[bool, str, Optional[str]]:
-    """Take one analysis from the subscriber's balance: monthly allowance first, then purchased.
+def consume_credits(session: Session, user_id: str, n: int) -> tuple[bool, str, dict]:
+    """Take `n` credits, all or nothing: monthly allowance first, then purchased.
 
-    Returns (allowed, reason, source). `source` says which pool it came from, for refund_analysis.
+    Returns (allowed, reason, allocation) where allocation = {"monthly": a, "purchased": b},
+    to hand to refund_credits if the work then fails.
     """
+    n = max(1, int(n))
     sub, reason = _load_usable(session, user_id)
     if sub is None:
-        return False, reason, None
-
-    if sub.monthly_used < sub.monthly_limit:
-        sub.monthly_used += 1
-        source = SOURCE_MONTHLY
-    elif sub.bonus_tokens > 0:
-        sub.bonus_tokens -= 1
-        source = SOURCE_PURCHASED
-    else:
-        return False, OUT_OF_ANALYSES_MSG, None
-
+        return False, reason, {}
+    left = _remaining(sub)
+    if left < n:
+        return False, (OUT_OF_ANALYSES_MSG if left < 1 else _not_enough_msg(n, left)), {}
+    from_monthly = min(n, max(0, sub.monthly_limit - sub.monthly_used))
+    from_purchased = n - from_monthly
+    sub.monthly_used += from_monthly
+    sub.bonus_tokens -= from_purchased
     sub.updated_at = datetime.now(timezone.utc)
     session.add(sub)
     session.commit()
-    return True, "ok", source
+    return True, "ok", {SOURCE_MONTHLY: from_monthly, SOURCE_PURCHASED: from_purchased}
 
 
-def refund_analysis(session: Session, user_id: str, source: Optional[str]) -> None:
-    """Give back one analysis taken by consume_analysis (used when the analysis then failed)."""
-    if source not in (SOURCE_MONTHLY, SOURCE_PURCHASED):
+def refund_credits(session: Session, user_id: str, allocation: Optional[dict]) -> None:
+    """Give back credits taken by consume_credits (used when the work then failed)."""
+    if not allocation:
         return
     sub = session.exec(
         select(UserSubscription).where(UserSubscription.user_id == user_id)
     ).first()
     if not sub:
         return
-    if source == SOURCE_MONTHLY:
-        # If the month rolled over in between, usage was already reset: nothing to give back.
-        if sub.monthly_used <= 0:
-            return
-        sub.monthly_used -= 1
-    else:
-        sub.bonus_tokens += 1
+    m = int(allocation.get(SOURCE_MONTHLY, 0) or 0)
+    b = int(allocation.get(SOURCE_PURCHASED, 0) or 0)
+    # If the month rolled over in between, usage was already reset: don't go below zero.
+    sub.monthly_used = max(0, sub.monthly_used - m)
+    sub.bonus_tokens += b
     sub.updated_at = datetime.now(timezone.utc)
     session.add(sub)
     session.commit()
+
+
+def consume_analysis(session: Session, user_id: str) -> tuple[bool, str, Optional[str]]:
+    """Take one credit. Returns (allowed, reason, source) — kept for existing callers."""
+    ok, reason, alloc = consume_credits(session, user_id, 1)
+    if not ok:
+        return False, reason, None
+    return True, "ok", (SOURCE_MONTHLY if alloc.get(SOURCE_MONTHLY) else SOURCE_PURCHASED)
+
+
+def refund_analysis(session: Session, user_id: str, source: Optional[str]) -> None:
+    """Give back one credit taken by consume_analysis."""
+    if source in (SOURCE_MONTHLY, SOURCE_PURCHASED):
+        refund_credits(session, user_id, {source: 1})
 
 
 def check_and_consume_token(session: Session, user_id: str) -> tuple[bool, str]:
