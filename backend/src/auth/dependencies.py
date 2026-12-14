@@ -97,6 +97,33 @@ async def get_current_user(
     }
 
 
+def looks_like_jwt(value: str) -> bool:
+    """Cheap shape test: a JWT is three dot-separated parts and starts with 'eyJ' (base64 of '{"')."""
+    return bool(value) and value.startswith("eyJ") and value.count(".") == 2
+
+
+def verify_wordpress_token(token: str):
+    """Non-raising check of a WordPress-issued JWT, for places that receive the token somewhere
+    other than the Authorization header (e.g. the embedded analyzer's report chat sends it as
+    `api_key`). Same rules as get_current_user: valid signature, not expired, active subscription
+    by claim or by the webhook-synced DB.
+
+    Returns the WordPress user ID (str) when valid, otherwise None.
+    """
+    if not looks_like_jwt(token):
+        return None
+    try:
+        payload = decode_wordpress_jwt(token, _get_jwt_secret())
+    except Exception:  # expired, bad signature, malformed, or JWT_SECRET not configured
+        return None
+    user_id = payload.get("userId")
+    if not user_id:
+        return None
+    if bool(payload.get("hasActiveSubscription")) or _live_subscription_active(user_id):
+        return str(user_id)
+    return None
+
+
 def _live_subscription_active(user_id) -> bool:
     """True if the webhook-synced DB shows an active (or cancelled-but-in-period) subscription.
 

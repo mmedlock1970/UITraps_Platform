@@ -10,6 +10,7 @@ Copyright © 2009-present UI Traps LLC. All Rights Reserved.
 
 import os
 import json
+import secrets
 import asyncio
 import concurrent.futures
 import logging
@@ -78,6 +79,7 @@ from src.subscription_service import (
 
 # NEW: JWT auth for unified platform
 from src.auth import get_current_user
+from src.auth.dependencies import verify_wordpress_token
 
 # NEW: Full-context chat pipeline (no RAG - knowledge base injected directly)
 from src.chat.ai_service import ChatAIService
@@ -120,6 +122,17 @@ MONTHLY_LIMIT = int(os.environ.get("MONTHLY_LIMIT", "20"))
 
 # Shared secret for WooCommerce webhook calls (set same value in WordPress and Railway env vars)
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
+
+# One startup line saying which security settings are PRESENT (never their values), so the deploy
+# log shows at a glance whether production is configured. Logged on every start, including uvicorn.
+logger.info(
+    "[security-config] VALID_API_KEYS=%s WEBHOOK_SECRET=%s JWT_SECRET=%s DEV_MODE=%s MCP_AUTH_DISABLED=%s",
+    "set" if os.environ.get("VALID_API_KEYS", "").strip() else "EMPTY",
+    "set" if WEBHOOK_SECRET else "EMPTY",
+    "set" if len(os.environ.get("JWT_SECRET", "")) >= 32 else "MISSING/SHORT",
+    os.environ.get("DEV_MODE", "false").lower() in ("true", "1", "yes"),
+    "present (ignored)" if os.environ.get("MCP_AUTH_DISABLED", "").strip() else "absent",
+)
 
 # Simple in-memory cache for Figma file data (avoids hitting API twice for estimate + analyze)
 # Key: file_key, Value: {"data": file_data, "timestamp": time.time()}
@@ -274,18 +287,31 @@ VALID_API_KEYS = set(
     if key.strip()
 )
 
+def _dev_mode_enabled() -> bool:
+    return os.environ.get("DEV_MODE", "false").lower() in ("true", "1", "yes")
+
+
 def verify_api_key(api_key: str, session: Session = None) -> bool:
     """
     Verify API key is valid.
 
-    Checks both environment variable (VALID_API_KEYS) and database (is_active).
-    If session is provided, uses database validation.
+    Accepts, in order:
+      1. A valid WordPress-issued JWT for an active subscriber. The embedded analyzer passes its
+         login token in the api_key slot of some older routes (report chat, chat-mode PDF/Figma),
+         which only worked before because an empty VALID_API_KEYS accepted anything.
+      2. A key listed in VALID_API_KEYS (and not deactivated in the database).
+
+    FAIL CLOSED: with VALID_API_KEYS empty, nothing else is accepted unless DEV_MODE is on.
+    (Previously an empty list accepted ANY string, including on /mcp.)
     """
+    if not api_key:
+        return False
+    if verify_wordpress_token(api_key):
+        return True
+    if not VALID_API_KEYS:
+        return _dev_mode_enabled()
     if session:
         return verify_api_key_db(session, api_key, VALID_API_KEYS)
-    # Fallback to simple env var check
-    if not VALID_API_KEYS:
-        return True
     return api_key in VALID_API_KEYS
 
 # --- FastAPI App ---
@@ -2052,10 +2078,30 @@ async def analyze_pdf(
 
 def _verify_webhook_secret(request: Request) -> bool:
     """Check the X-Webhook-Secret header matches our shared secret."""
+    # FAIL CLOSED: without a matching shared secret anyone could grant themselves credits or
+    # activate a subscription. Every call logs which case it was (never the secret itself), so the
+    # deploy log shows whether WordPress is sending the right secret.
+    #   DEV_MODE=true          → local development: an unset secret is allowed.
+    #   WEBHOOK_LOG_ONLY=true  → temporary rollout switch: log what WOULD be rejected, reject nothing.
+    sent = request.headers.get("X-Webhook-Secret", "")
     if not WEBHOOK_SECRET:
-        logger.warning("WEBHOOK_SECRET not set — accepting all webhook calls (dev mode)")
+        if _dev_mode_enabled():
+            logger.warning("[webhook-auth] no WEBHOOK_SECRET configured — allowed (DEV_MODE)")
+            return True
+        outcome = "no_secret_configured"
+    elif not sent:
+        outcome = "header_missing"
+    elif secrets.compare_digest(sent, WEBHOOK_SECRET):
+        logger.info("[webhook-auth] ok")
         return True
-    return request.headers.get("X-Webhook-Secret", "") == WEBHOOK_SECRET
+    else:
+        outcome = "header_mismatch"
+
+    if os.environ.get("WEBHOOK_LOG_ONLY", "false").lower() in ("true", "1", "yes"):
+        logger.warning(f"[webhook-auth] {outcome} — WOULD REJECT; allowed because WEBHOOK_LOG_ONLY is on")
+        return True
+    logger.error(f"[webhook-auth] {outcome} — rejected")
+    return False
 
 
 # Monthly analysis allowance by subscription plan. The backend owns these numbers so the business
@@ -2953,8 +2999,10 @@ async def report_chat(request: ReportChatRequest):
     Returns a grounded response without re-running analysis.
     Does not consume usage credits.
     """
+    # The literal "dev-mode" key used to bypass this check even in production. Now only a server
+    # running with DEV_MODE=true skips it; everyone else needs a valid key or WordPress login token.
     _dev_mode = os.environ.get("DEV_MODE", "false").lower() in ("true", "1", "yes")
-    if not _dev_mode and request.api_key != "dev-mode":
+    if not _dev_mode:
         with Session(engine) as session:
             if not verify_api_key(request.api_key, session):
                 raise HTTPException(status_code=403, detail="Invalid API key")
@@ -3058,6 +3106,7 @@ if __name__ == "__main__":
     print(f"Chat available: {get_chat_service() is not None}")
 
     if not VALID_API_KEYS:
-        print("WARNING: No API keys configured. Running in development mode (all keys accepted).")
+        print("NOTE: VALID_API_KEYS is empty. Only WordPress login tokens are accepted"
+              " (plus any key when DEV_MODE=true).")
 
     uvicorn.run(app, host="0.0.0.0", port=port)

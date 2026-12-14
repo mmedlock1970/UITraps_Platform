@@ -63,8 +63,6 @@
     "analyze_screenshots": "Analyze 1–10 UI screenshots. 1 credit per image.",
     "analyze_figma": "Analyze a Figma file by URL. 1 credit per frame.",
     "analyze_pdf": "Analyze a PDF document. 1 credit per page.",
-    "analyze_video": "Analyze a screen recording. 1 credit per extracted frame.",
-    "ask_about_traps": "Ask questions about the UI Traps framework. Free.",
-    "get_trap_detection_rules": "Get the detection rules, severity, and fixes for the Traps from the knowledge base. Free."
+    "analyze_video": "Analyze a screen recording. 1 credit per extracted frame."
   }
 }
