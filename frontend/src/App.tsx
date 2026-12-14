@@ -271,7 +271,10 @@ export const App: React.FC = () => {
         if (val === 'dark' || val === 'light') { setTheme(val); }
       } else if (event.data?.type === 'uitraps-token') {
         const token = event.data.token;
-        const isDevParam = new URLSearchParams(window.location.search).get('dev') === 'true';
+        // ?dev=true only means anything on a developer's own computer (localhost).
+        const _h = window.location.hostname;
+        const isDevParam = (_h === 'localhost' || _h === '127.0.0.1')
+          && new URLSearchParams(window.location.search).get('dev') === 'true';
         if (!isDevParam && typeof token === 'string' && token.trim()) { auth.setToken(token.trim()); }
       }
     };
@@ -352,14 +355,14 @@ export const App: React.FC = () => {
     }
   }, [auth.setToken]);
 
-  // Skip auth on localhost, or on direct access if the user has already entered the access code.
+  // Developer mode (skip sign-in, send the 'dev-mode' token) exists only on a developer's own
+  // computer. On the live site everyone signs in through WordPress: the old ?dev=true shortcut and
+  // the shared access code no longer bypass sign-in there (the server stopped honouring them too).
   const [devMode, setDevMode] = useState(() => {
     const host = window.location.hostname;
     const params = new URLSearchParams(window.location.search);
     if (host === 'localhost' || host === '127.0.0.1') return true;
-    if (params.get('dev') === 'true') return true;
     if (params.get('token')) return true;
-    if (window.self === window.top && localStorage.getItem('uitraps-access-granted') === 'true') return true;
     return false;
   });
   const effectiveToken = auth.token || (devMode ? 'dev-mode' : '');

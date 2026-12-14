@@ -19,6 +19,8 @@ import time
 import traceback
 from datetime import datetime
 from typing import Optional, List
+import contextvars
+import functools
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -92,6 +94,7 @@ from src.router import detect_intent, IntentMode
 from src.mcp_server import mcp, MCP_AUTH_DISABLED
 from src.mcp_context import mcp_api_key
 from src import mcp_oauth
+from src import billing
 
 logger = logging.getLogger(__name__)
 
@@ -314,6 +317,32 @@ def verify_api_key(api_key: str, session: Session = None) -> bool:
         return verify_api_key_db(session, api_key, VALID_API_KEYS)
     return api_key in VALID_API_KEYS
 
+
+# --- One balance for subscribers ---
+# The embedded analyzer calls some older routes (chat-mode Figma/PDF, ...) with the subscriber's
+# login token in the `api_key` field. Those analyses are charged to the subscriber's own balance
+# (the same one /api/ask and the connector use), not to a separate per-key pool. See src/billing.py.
+
+def _subscriber_for_key(api_key: str) -> Optional[str]:
+    return billing.subscriber_for_api_key(api_key)
+
+
+def _require_subscriber_balance(session: Session, user_id: str, endpoint: str, kind: str) -> None:
+    """Turn a subscriber away BEFORE the analysis runs if they have nothing left."""
+    ok, _remaining, reason = billing.precheck(session, user_id)
+    if not ok:
+        log_analysis(session, billing.credit_key(user_id), endpoint, kind, 0, "quota_exceeded")
+        raise HTTPException(status_code=402, detail=reason)
+
+
+def _charge_subscriber(session: Session, user_id: str, endpoint: str, kind: str,
+                       details: Optional[dict] = None) -> tuple[int, int]:
+    """Charge one analysis after success. Returns (used, limit) shaped like the per-key numbers
+    the older responses report, so that limit - used = analyses remaining."""
+    charged, remaining = billing.charge(session, user_id)
+    log_analysis(session, billing.credit_key(user_id), endpoint, kind, charged, "success", details)
+    return charged, charged + remaining
+
 # --- FastAPI App ---
 
 # Build the MCP ASGI app first so we can chain its lifespan into FastAPI.
@@ -396,6 +425,16 @@ async def mcp_auth_middleware(request: Request, call_next):
     # "wp-user:<id>" keys meter subscribers' credits; they can't be used as API keys.
     if api_key.startswith(mcp_oauth.CREDIT_KEY_PREFIX):
         return JSONResponse(status_code=403, content={"error": "Invalid or expired API key."})
+
+    # A subscriber's WordPress login token: bill their own balance (same as the website), by
+    # metering under their subscriber identity rather than the token string.
+    _wp_user = verify_wordpress_token(api_key)
+    if _wp_user:
+        token = mcp_api_key.set(mcp_oauth.credit_key_for(_wp_user))
+        try:
+            return await call_next(request)
+        finally:
+            mcp_api_key.reset(token)
 
     with Session(engine) as session:
         if not verify_api_key(api_key, session):
@@ -743,9 +782,12 @@ async def analyze(
             )
 
         # 2. Get tier-specific limit and check usage quota
+        _sub_id = _subscriber_for_key(api_key)
+        if _sub_id is not None:
+            _require_subscriber_balance(session, _sub_id, "/analyze", "single_image")
         limit = get_monthly_limit(session, api_key, MONTHLY_LIMIT)
         current_usage = get_usage(session, api_key)
-        if current_usage >= limit:
+        if _sub_id is None and current_usage >= limit:
             log_analysis(session, api_key, "/analyze", "single_image", 0, "quota_exceeded")
             raise HTTPException(
                 status_code=402,
@@ -798,8 +840,11 @@ async def analyze(
 
             # 8. Increment usage after successful analysis
             logger.info("[/analyze] incrementing usage")
-            new_usage = increment_usage(session, api_key, 1, MONTHLY_LIMIT)
-            log_analysis(session, api_key, "/analyze", "single_image", 1, "success")
+            if _sub_id is not None:
+                new_usage, limit = _charge_subscriber(session, _sub_id, "/analyze", "single_image")
+            else:
+                new_usage = increment_usage(session, api_key, 1, MONTHLY_LIMIT)
+                log_analysis(session, api_key, "/analyze", "single_image", 1, "success")
             logger.info(f"[/analyze] usage incremented to {new_usage}")
 
             # 8.5. Save report to disk
@@ -970,11 +1015,14 @@ async def analyze_multi(
             )
 
         # 3. Check quota (each image costs 1 credit)
+        _sub_id = _subscriber_for_key(api_key)
+        if _sub_id is not None:
+            _require_subscriber_balance(session, _sub_id, "/analyze-multi", "multi_image")
         limit = get_monthly_limit(session, api_key, MONTHLY_LIMIT)
         current_usage = get_usage(session, api_key)
         credits_needed = len(images)
 
-        if current_usage + credits_needed > limit:
+        if _sub_id is None and current_usage + credits_needed > limit:
             log_analysis(session, api_key, "/analyze-multi", "multi_image", 0, "quota_exceeded")
             raise HTTPException(
                 status_code=402,
@@ -1009,9 +1057,13 @@ async def analyze_multi(
             result = multi.analyze_images(tmp_paths, user_context)
 
             # 7. Increment usage
-            new_usage = increment_usage(session, api_key, credits_needed, MONTHLY_LIMIT)
-            log_analysis(session, api_key, "/analyze-multi", "multi_image", credits_needed, "success",
-                        {"image_count": len(images)})
+            if _sub_id is not None:
+                new_usage, limit = _charge_subscriber(session, _sub_id, "/analyze-multi", "multi_image",
+                                                      {"image_count": len(images)})
+            else:
+                new_usage = increment_usage(session, api_key, credits_needed, MONTHLY_LIMIT)
+                log_analysis(session, api_key, "/analyze-multi", "multi_image", credits_needed, "success",
+                            {"image_count": len(images)})
 
             # 7.5. Save report to disk
             report_path = save_analysis_report(
@@ -1114,9 +1166,12 @@ async def analyze_video(
             estimated_frames = processor.estimate_frames(tmp_path)
             frames_to_use = min(estimated_frames, max_frames)
 
+            _sub_id = _subscriber_for_key(api_key)
+            if _sub_id is not None:
+                _require_subscriber_balance(session, _sub_id, "/analyze-video", "video")
             limit = get_monthly_limit(session, api_key, MONTHLY_LIMIT)
             current_usage = get_usage(session, api_key)
-            if current_usage + frames_to_use > limit:
+            if _sub_id is None and current_usage + frames_to_use > limit:
                 log_analysis(session, api_key, "/analyze-video", "video", 0, "quota_exceeded")
                 raise HTTPException(
                     status_code=402,
@@ -1133,9 +1188,13 @@ async def analyze_video(
 
             # 9. Increment usage based on actual frames analyzed
             actual_frames = result.get("successful_count", frames_to_use)
-            new_usage = increment_usage(session, api_key, actual_frames, MONTHLY_LIMIT)
-            log_analysis(session, api_key, "/analyze-video", "video", actual_frames, "success",
-                        {"frame_count": actual_frames})
+            if _sub_id is not None:
+                new_usage, limit = _charge_subscriber(session, _sub_id, "/analyze-video", "video",
+                                                      {"frame_count": actual_frames})
+            else:
+                new_usage = increment_usage(session, api_key, actual_frames, MONTHLY_LIMIT)
+                log_analysis(session, api_key, "/analyze-video", "video", actual_frames, "success",
+                            {"frame_count": actual_frames})
 
             # 9.5. Save report to disk
             report_path = save_analysis_report(
@@ -1568,9 +1627,12 @@ async def analyze_figma(
                 frame_count = len(frames)
 
                 # Check quota
+                _sub_id = _subscriber_for_key(api_key)
+                if _sub_id is not None:
+                    _require_subscriber_balance(session, _sub_id, "/analyze-figma", "figma")
                 limit = get_monthly_limit(session, api_key, MONTHLY_LIMIT)
                 current_usage = get_usage(session, api_key)
-                if current_usage + frame_count > limit:
+                if _sub_id is None and current_usage + frame_count > limit:
                     log_analysis(session, api_key, "/analyze-figma", "figma", 0, "quota_exceeded")
                     raise HTTPException(
                         status_code=402,
@@ -1607,9 +1669,13 @@ async def analyze_figma(
                 html_report = generate_site_report(result, figma_result["file_info"]["name"])
 
                 # Increment usage
-                new_usage = increment_usage(session, api_key, frame_count, MONTHLY_LIMIT)
-                log_analysis(session, api_key, "/analyze-figma", "figma", frame_count, "success",
-                            {"frame_count": frame_count, "file_name": figma_result["file_info"]["name"]})
+                if _sub_id is not None:
+                    _charge_subscriber(session, _sub_id, "/analyze-figma", "figma",
+                                       {"frame_count": frame_count, "file_name": figma_result["file_info"]["name"]})
+                else:
+                    new_usage = increment_usage(session, api_key, frame_count, MONTHLY_LIMIT)
+                    log_analysis(session, api_key, "/analyze-figma", "figma", frame_count, "success",
+                                {"frame_count": frame_count, "file_name": figma_result["file_info"]["name"]})
 
                 # Save report to disk
                 report_path = save_analysis_report(
@@ -1698,9 +1764,12 @@ async def analyze_url(
         max_pages = max(1, min(10, max_pages))
 
         # Check quota upfront (estimate)
+        _sub_id = _subscriber_for_key(api_key)
+        if _sub_id is not None:
+            _require_subscriber_balance(session, _sub_id, "/analyze-url", "url")
         limit = get_monthly_limit(session, api_key, MONTHLY_LIMIT)
         current_usage = get_usage(session, api_key)
-        if current_usage + max_pages > limit:
+        if _sub_id is None and current_usage + max_pages > limit:
             log_analysis(session, api_key, "/analyze-url", "url", 0, "quota_exceeded")
             raise HTTPException(
                 status_code=402,
@@ -1823,9 +1892,13 @@ async def analyze_url(
 
                 # Increment usage based on actual pages analyzed
                 pages_analyzed = len(site_pages)
-                new_usage = increment_usage(session, api_key, pages_analyzed, MONTHLY_LIMIT)
-                log_analysis(session, api_key, "/analyze-url", "url", pages_analyzed, "success",
-                            {"pages_analyzed": pages_analyzed, "url": url})
+                if _sub_id is not None:
+                    _charge_subscriber(session, _sub_id, "/analyze-url", "url",
+                                       {"pages_analyzed": pages_analyzed, "url": url})
+                else:
+                    new_usage = increment_usage(session, api_key, pages_analyzed, MONTHLY_LIMIT)
+                    log_analysis(session, api_key, "/analyze-url", "url", pages_analyzed, "success",
+                                {"pages_analyzed": pages_analyzed, "url": url})
 
                 # Save report to disk
                 report_path = save_analysis_report(
@@ -1999,9 +2072,12 @@ async def analyze_pdf(
             pages_to_analyze = min(pdf_info['page_count'], max_pages)
 
             # Check quota
+            _sub_id = _subscriber_for_key(api_key)
+            if _sub_id is not None:
+                _require_subscriber_balance(session, _sub_id, "/analyze-pdf", "pdf")
             limit = get_monthly_limit(session, api_key, MONTHLY_LIMIT)
             current_usage = get_usage(session, api_key)
-            if current_usage + pages_to_analyze > limit:
+            if _sub_id is None and current_usage + pages_to_analyze > limit:
                 log_analysis(session, api_key, "/analyze-pdf", "pdf", 0, "quota_exceeded")
                 raise HTTPException(
                     status_code=402,
@@ -2026,9 +2102,13 @@ async def analyze_pdf(
 
             # Increment usage
             actual_pages = result.get('pages_analyzed', pages_to_analyze)
-            new_usage = increment_usage(session, api_key, actual_pages, MONTHLY_LIMIT)
-            log_analysis(session, api_key, "/analyze-pdf", "pdf", actual_pages, "success",
-                        {"pages_analyzed": actual_pages, "file_name": file.filename})
+            if _sub_id is not None:
+                new_usage, limit = _charge_subscriber(session, _sub_id, "/analyze-pdf", "pdf",
+                                                      {"pages_analyzed": actual_pages, "file_name": file.filename})
+            else:
+                new_usage = increment_usage(session, api_key, actual_pages, MONTHLY_LIMIT)
+                log_analysis(session, api_key, "/analyze-pdf", "pdf", actual_pages, "success",
+                            {"pages_analyzed": actual_pages, "file_name": file.filename})
 
             # Save report to disk
             report_path = save_analysis_report(
@@ -2202,6 +2282,13 @@ async def webhook_subscription(payload: SubscriptionWebhookRequest, request: Req
                 result = cancel_subscription(session, payload.user_id)
             elif event == "expired":
                 result = expire_subscription(session, payload.user_id)
+                # End their connector sessions now, not at the next periodic re-check.
+                # ("cancelled" keeps access until the paid period ends, like the website.)
+                try:
+                    mcp_oauth.revoke_subscriber_access(session, payload.user_id)
+                except Exception as _revoke_err:
+                    logger.error(f"[webhook/subscription] could not end connector sessions for "
+                                 f"user={payload.user_id}: {_revoke_err}")
             else:
                 raise HTTPException(status_code=400, detail=f"Unknown event: {payload.event}")
     except HTTPException:
@@ -2325,7 +2412,34 @@ def _webp_to_png(data: bytes) -> bytes:
     return buf.getvalue()
 
 
+_ask_charges: contextvars.ContextVar = contextvars.ContextVar("ask_charges", default=None)
+
+
+def _refund_ask_on_failure(fn):
+    """Charge only for analyses that succeed: /api/ask takes one analysis before it runs (so two
+    tabs can't both spend the last one); if the request then fails, give it back."""
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        charges: list = []
+        token = _ask_charges.set(charges)
+        try:
+            return await fn(*args, **kwargs)
+        except BaseException:
+            for user_id, source in charges:
+                try:
+                    with Session(engine) as session:
+                        billing.give_back(session, user_id, source)
+                    logger.info("[billing] analysis failed — gave back 1 to user %s", user_id)
+                except Exception:
+                    logger.exception("[billing] could not give back analysis to user %s", user_id)
+            raise
+        finally:
+            _ask_charges.reset(token)
+    return wrapper
+
+
 @app.post("/api/ask", response_model=UnifiedAskResponse)
+@_refund_ask_on_failure
 async def unified_ask(
     user: dict = Depends(get_current_user),
     message: Optional[str] = Form(None),
@@ -2401,9 +2515,13 @@ async def unified_ask(
         user_id = str(user.get("id") or user.get("userId", ""))
         if user_id not in _smoke_users:
             with Session(engine) as session:
-                allowed, reason = check_and_consume_token(session, user_id)
+                allowed, reason, _source = billing.take_upfront(session, user_id)
             if not allowed:
                 raise HTTPException(status_code=402, detail=reason)
+            # If the analysis below fails, _refund_ask_on_failure gives this one back.
+            _charges = _ask_charges.get()
+            if _charges is not None:
+                _charges.append((user_id, _source))
 
     if intent.mode == IntentMode.CHAT:
         # --- Pure chat ---

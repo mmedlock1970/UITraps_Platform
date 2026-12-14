@@ -174,7 +174,9 @@ def test_reserved_credit_key_refused(client):
     assert r.status_code == 403
 
 
-def test_plain_api_key_still_works(client):
+def test_plain_api_key_still_works(client, monkeypatch):
+    # Keys listed in VALID_API_KEYS keep working (unlisted ones are refused: auth fails closed).
+    monkeypatch.setattr(app_module, "VALID_API_KEYS", {"some-existing-key"})
     r = client.post("/mcp/", json=MCP_INIT,
                     headers={**MCP_HEADERS, "Authorization": "Bearer some-existing-key"})
     assert r.status_code == 200, r.text
@@ -265,9 +267,12 @@ def test_shared_allowance_draws_from_website_pool(client, wp):
 
     tok = mcp_api_key.set("wp-user:123")
     try:
-        assert mcp_server._charge(5) == (True, "")   # 5 images still = 1 analysis
-        assert mcp_server._charge(1) == (True, "")
-        ok, reason = mcp_server._charge(1)
+        # Checking the balance costs nothing; only a successful analysis is charged.
+        assert mcp_server._precheck(5) == (True, "")
+        assert mcp_server._commit(5) == {"credits_used": 1, "credits_remaining": 1}  # 5 images = 1 analysis
+        assert mcp_server._precheck(1) == (True, "")
+        assert mcp_server._commit(1) == {"credits_used": 1, "credits_remaining": 0}
+        ok, reason = mcp_server._precheck(1)
         assert not ok and "out of analyses" in reason
     finally:
         mcp_api_key.reset(tok)

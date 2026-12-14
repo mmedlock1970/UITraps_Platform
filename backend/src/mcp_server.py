@@ -5,16 +5,14 @@ Exposes the UITraps analysis engine as MCP tools for use with Claude Desktop,
 Claude Code, Cursor, and any other MCP-compatible AI client.
 
 Authentication: Authorization: Bearer <credential> header, validated by the middleware in
-  app.py before any tool is called. Accepted: a key in VALID_API_KEYS, or a WordPress login
-  token (JWT) for an active subscriber. Fails closed: nothing else is accepted in production.
+  app.py before any tool is called. Accepted: a subscriber's sign-in token (email + code, see
+  mcp_oauth.py), a subscriber's WordPress login token (JWT), or a key in VALID_API_KEYS.
+  Fails closed: nothing else is accepted in production.
 
-Usage tracking: Each tool call charges credits against the API key's monthly quota.
-  - analyze_screenshots: 1 credit per image
-  - analyze_figma: 1 credit per Figma frame
-  - analyze_pdf: 1 credit per PDF page
-  - analyze_video: 1 credit per extracted frame
-  (Billing still uses the per-key pool in usage_service.py, not the subscriber's balance —
-   unifying them is planned separately.)
+Billing: subscribers draw from the SAME balance as the website analyzer (monthly allowance,
+  then purchased extras): 1 per analysis, whatever its size. Charged only after the analysis
+  succeeds; every result reports credits_used and credits_remaining. See src/billing.py.
+  Plain API keys keep their per-key pool (1 per image/frame/page) in usage_service.py.
 
 Knowledge-base protection: the connector exposes NO tool that returns knowledge-base text.
   Do not add one. Results are only reports for the user's own design.
@@ -49,7 +47,7 @@ logger = logging.getLogger(__name__)
 # What stays in sync automatically (no action needed):
 #   - Bug fixes and prompt changes in the analyzer service classes
 #   - Report format changes in report_generator.py
-#   - Quota and usage logic in usage_service.py
+#   - Quota and usage logic in billing.py / usage_service.py
 # ─────────────────────────────────────────────────────────────────────────────
 
 mcp = FastMCP(
@@ -58,8 +56,8 @@ mcp = FastMCP(
         "Analyze UI designs for usability issues using the proprietary UI Tenets & Traps "
         "framework. Always provide 'users' (who uses the interface) and 'tasks' (what "
         "they are trying to accomplish) for the most accurate analysis. All analysis "
-        "runs on UITraps servers — no design files are stored. Each analysis type "
-        "deducts credits from your monthly quota."
+        "runs on UITraps servers — no design files are stored. Each analysis uses one "
+        "analysis from your UI Traps balance, charged only when it succeeds."
     ),
 )
 
@@ -88,45 +86,75 @@ def _get_multi_analyzer():
 
 # ── Quota helpers ─────────────────────────────────────────────────────────────
 
-def _charge(credits: int) -> tuple[bool, str]:
+def _subscriber_id() -> "str | None":
+    """WordPress user ID when the caller is a signed-in subscriber sharing the website's balance."""
+    from . import mcp_oauth, billing
+    api_key = mcp_api_key.get()
+    if not api_key or not mcp_oauth.SHARED_ALLOWANCE:
+        return None
+    return billing.subscriber_for_credit_key(api_key)
+
+
+def _precheck(credits: int) -> tuple[bool, str]:
     """
-    Check quota and increment usage for the authenticated API key.
-    Returns (ok, error_message). Call before running any analysis.
+    Before running: can the caller afford this analysis? Consumes nothing — we charge only
+    after the analysis succeeds (_commit). Returns (ok, error_message).
+
+    Subscribers (signed in by email, or using their website login token) share the website's
+    balance: one analysis = 1, whatever its size. Plain API keys use their per-key pool.
+    """
+    from sqlmodel import Session
+    from .database import engine
+    from .usage_service import get_usage, get_monthly_limit
+
+    api_key = mcp_api_key.get()
+    if not api_key:
+        return False, "No authenticated API key in context."
+
+    user_id = _subscriber_id()
+    if user_id is not None:
+        from . import billing
+        with Session(engine) as session:
+            ok, _remaining, reason = billing.precheck(session, user_id)
+        return (True, "") if ok else (False, reason)
+
+    monthly_limit = int(os.environ.get("MONTHLY_LIMIT", "20"))
+    with Session(engine) as session:
+        limit = get_monthly_limit(session, api_key, monthly_limit)
+        current = get_usage(session, api_key)
+    if current + credits > limit:
+        return False, (
+            f"Monthly quota exceeded. You have {limit - current} credit(s) remaining "
+            f"but this analysis requires {credits}. Upgrade your plan or wait until "
+            "next month."
+        )
+    return True, ""
+
+
+def _commit(credits: int) -> dict:
+    """
+    After a successful analysis: charge it. Returns the fields every result reports:
+    credits_used and credits_remaining.
     """
     from sqlmodel import Session
     from .database import engine
     from .usage_service import get_usage, get_monthly_limit, increment_usage, log_analysis
 
     api_key = mcp_api_key.get()
-    if not api_key:
-        return False, "No authenticated API key in context."
-
-    # Subscribers signed in by email (OAuth) share the website's monthly allowance by default:
-    # one analysis = 1, drawn from user_subscriptions like the web analyzer. See mcp_oauth.py.
-    from . import mcp_oauth
-    if api_key.startswith(mcp_oauth.CREDIT_KEY_PREFIX) and mcp_oauth.SHARED_ALLOWANCE:
-        from .subscription_service import check_and_consume_token
-        user_id = api_key[len(mcp_oauth.CREDIT_KEY_PREFIX):]
+    user_id = _subscriber_id()
+    if user_id is not None:
+        from . import billing
         with Session(engine) as session:
-            ok, reason = check_and_consume_token(session, user_id)
-            if not ok:
-                return False, reason
-            log_analysis(session, api_key, "/mcp", "mcp_tool", 1, "success")
-        return True, ""
+            charged, remaining = billing.charge(session, user_id)
+            log_analysis(session, api_key, "/mcp", "mcp_tool", charged, "success")
+        return {"credits_used": charged, "credits_remaining": remaining}
 
     monthly_limit = int(os.environ.get("MONTHLY_LIMIT", "20"))
     with Session(engine) as session:
         limit = get_monthly_limit(session, api_key, monthly_limit)
-        current = get_usage(session, api_key)
-        if current + credits > limit:
-            return False, (
-                f"Monthly quota exceeded. You have {limit - current} credit(s) remaining "
-                f"but this analysis requires {credits}. Upgrade your plan or wait until "
-                "next month."
-            )
-        increment_usage(session, api_key, credits, limit)
+        used = increment_usage(session, api_key, credits, limit)
         log_analysis(session, api_key, "/mcp", "mcp_tool", credits, "success")
-    return True, ""
+    return {"credits_used": credits, "credits_remaining": max(0, limit - used)}
 
 
 # ── Base64 / temp-file helpers ────────────────────────────────────────────────
@@ -163,7 +191,7 @@ def analyze_screenshots(
     """
     Analyze UI screenshots for usability traps (1–10 images).
 
-    Each image costs 1 credit. Provide base64-encoded PNG or JPEG screenshots.
+    Costs 1 analysis from a subscriber's balance (API keys: 1 credit per image). Provide base64-encoded PNG or JPEG screenshots.
     Data-URI format ("data:image/png;base64,...") is also accepted.
 
     Args:
@@ -177,13 +205,13 @@ def analyze_screenshots(
         content_type: One of: website | mobile_app | desktop_app | game | other
 
     Returns:
-        report_markdown, report_html, statistics, frame_count, credits_used
+        report_markdown, report_html, statistics, frame_count, credits_used, credits_remaining
     """
     count = len(images_base64)
     if not 1 <= count <= 10:
         return {"error": "Provide between 1 and 10 images."}
 
-    ok, err = _charge(count)
+    ok, err = _precheck(count)
     if not ok:
         return {"error": err}
 
@@ -206,7 +234,7 @@ def analyze_screenshots(
             "report_html": result.get("html", ""),
             "statistics": result.get("statistics", {}),
             "frame_count": result.get("frame_count", count),
-            "credits_used": count,
+            **_commit(count),
         }
 
     except Exception as e:
@@ -233,7 +261,7 @@ def analyze_figma(
     """
     Analyze a Figma file for UI usability traps.
 
-    Exports frames from Figma and analyzes each screen. Each frame costs 1 credit.
+    Exports frames from Figma and analyzes each screen. Costs 1 analysis from a subscriber's balance (API keys: 1 credit per frame).
     Prototype flows are analyzed for multi-screen trap detection.
     Requires FIGMA_TOKEN to be configured on the UITraps server.
 
@@ -247,7 +275,7 @@ def analyze_figma(
         max_frames: Maximum frames to export and analyze. Range 1–20 (default 10).
 
     Returns:
-        report_html, statistics, site_summary, pages_analyzed, file_name, credits_used
+        report_html, statistics, site_summary, pages_analyzed, file_name, credits_used, credits_remaining
     """
     if not os.environ.get("FIGMA_TOKEN"):
         return {"error": "Figma analysis unavailable — FIGMA_TOKEN not configured on server."}
@@ -272,7 +300,7 @@ def analyze_figma(
             if frame_count == 0:
                 return {"error": "No frames could be exported from the Figma file."}
 
-            ok, err = _charge(frame_count)
+            ok, err = _precheck(frame_count)
             if not ok:
                 return {"error": err}
 
@@ -301,7 +329,7 @@ def analyze_figma(
                 "site_summary": result.get("site_summary", {}),
                 "pages_analyzed": len(pages),
                 "file_name": file_name,
-                "credits_used": frame_count,
+                **_commit(frame_count),
             }
 
     except Exception as e:
@@ -321,7 +349,7 @@ def analyze_pdf(
     """
     Analyze a PDF document for usability traps.
 
-    Converts each PDF page to an image and analyzes it. Each page costs 1 credit.
+    Converts each PDF page to an image and analyzes it. Costs 1 analysis from a subscriber's balance (API keys: 1 credit per page).
     Works well for forms, reports, presentations, and document-based interfaces.
 
     Args:
@@ -334,7 +362,7 @@ def analyze_pdf(
         max_pages: Maximum pages to analyze (1–20, default 20).
 
     Returns:
-        report_html, report_markdown, statistics, pages_analyzed, credits_used
+        report_html, report_markdown, statistics, pages_analyzed, credits_used, credits_remaining
     """
     from .pdf_analyzer import PdfAnalyzer, is_pymupdf_available
     from .report_generator import generate_site_report
@@ -351,7 +379,7 @@ def analyze_pdf(
         pdf_info = pdf_analyzer.get_pdf_info(tmp_path)
         pages_to_analyze = min(pdf_info["page_count"], max_pages)
 
-        ok, err = _charge(pages_to_analyze)
+        ok, err = _precheck(pages_to_analyze)
         if not ok:
             return {"error": err}
 
@@ -370,7 +398,7 @@ def analyze_pdf(
             "report_markdown": result.get("markdown", ""),
             "statistics": result.get("statistics", {}),
             "pages_analyzed": actual_pages,
-            "credits_used": actual_pages,
+            **_commit(actual_pages),
         }
 
     except Exception as e:
@@ -399,7 +427,7 @@ def analyze_video(
     Analyze a screen recording for UI usability traps.
 
     Extracts key frames from the video where the UI changes and analyzes each.
-    Each extracted frame costs 1 credit. Requires FFmpeg on the server.
+    Costs 1 analysis from a subscriber's balance (API keys: 1 credit per extracted frame). Requires FFmpeg on the server.
 
     Args:
         video_base64: Base64-encoded video file (MP4, MOV, or WebM).
@@ -412,7 +440,7 @@ def analyze_video(
         max_frames: Maximum frames to extract and analyze. Range 5–20 (default 15).
 
     Returns:
-        report_markdown, report_html, statistics, frame_count, credits_used
+        report_markdown, report_html, statistics, frame_count, credits_used, credits_remaining
     """
     from .video_processor import is_ffmpeg_available, VideoProcessor
 
@@ -429,7 +457,7 @@ def analyze_video(
         estimated = VideoProcessor().estimate_frames(tmp_path)
         frames_to_use = min(estimated, max_frames)
 
-        ok, err = _charge(frames_to_use)
+        ok, err = _precheck(frames_to_use)
         if not ok:
             return {"error": err}
 
@@ -447,7 +475,7 @@ def analyze_video(
             "report_html": result.get("html", ""),
             "statistics": result.get("statistics", {}),
             "frame_count": actual_frames,
-            "credits_used": actual_frames,
+            **_commit(actual_frames),
         }
 
     except Exception as e:

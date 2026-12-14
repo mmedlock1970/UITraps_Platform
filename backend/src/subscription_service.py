@@ -178,45 +178,110 @@ def add_bonus_tokens(session: Session, user_id: str, tokens: int) -> UserSubscri
     return sub
 
 
+NO_SUBSCRIPTION_MSG = "No active subscription found."
+INACTIVE_MSG = "Your subscription is not active. Please renew to continue."
+OUT_OF_ANALYSES_MSG = (
+    "You're out of analyses — your monthly allowance is used up and you have no purchased "
+    "analyses left. Purchase more on your Account page, or wait for next month's reset."
+)
+
+# Where a consumed analysis came from, so a refund can put it back in the same place.
+SOURCE_MONTHLY = "monthly"
+SOURCE_PURCHASED = "purchased"
+
+
+def _load_usable(session: Session, user_id: str) -> tuple[Optional[UserSubscription], str]:
+    sub = session.exec(
+        select(UserSubscription).where(UserSubscription.user_id == user_id)
+    ).first()
+    if not sub:
+        return None, NO_SUBSCRIPTION_MSG
+    _apply_monthly_reset(session, sub)
+    if sub.subscription_status not in ("active", "cancelled"):
+        return None, INACTIVE_MSG
+    return sub, "ok"
+
+
+def _remaining(sub: UserSubscription) -> int:
+    return max(0, sub.monthly_limit - sub.monthly_used) + max(0, sub.bonus_tokens)
+
+
+def check_balance(session: Session, user_id: str) -> tuple[bool, int, str]:
+    """Can this subscriber run one analysis? Consumes nothing.
+
+    Returns (allowed, remaining, reason). Used to turn people away BEFORE an analysis runs,
+    for routes that charge only after it succeeds.
+    """
+    sub, reason = _load_usable(session, user_id)
+    if sub is None:
+        return False, 0, reason
+    left = _remaining(sub)
+    if left < 1:
+        return False, 0, OUT_OF_ANALYSES_MSG
+    return True, left, "ok"
+
+
+def remaining_analyses(session: Session, user_id: str) -> int:
+    """Analyses left (monthly + purchased); 0 if no usable subscription. Read-only."""
+    sub, _ = _load_usable(session, user_id)
+    return _remaining(sub) if sub is not None else 0
+
+
+def consume_analysis(session: Session, user_id: str) -> tuple[bool, str, Optional[str]]:
+    """Take one analysis from the subscriber's balance: monthly allowance first, then purchased.
+
+    Returns (allowed, reason, source). `source` says which pool it came from, for refund_analysis.
+    """
+    sub, reason = _load_usable(session, user_id)
+    if sub is None:
+        return False, reason, None
+
+    if sub.monthly_used < sub.monthly_limit:
+        sub.monthly_used += 1
+        source = SOURCE_MONTHLY
+    elif sub.bonus_tokens > 0:
+        sub.bonus_tokens -= 1
+        source = SOURCE_PURCHASED
+    else:
+        return False, OUT_OF_ANALYSES_MSG, None
+
+    sub.updated_at = datetime.now(timezone.utc)
+    session.add(sub)
+    session.commit()
+    return True, "ok", source
+
+
+def refund_analysis(session: Session, user_id: str, source: Optional[str]) -> None:
+    """Give back one analysis taken by consume_analysis (used when the analysis then failed)."""
+    if source not in (SOURCE_MONTHLY, SOURCE_PURCHASED):
+        return
+    sub = session.exec(
+        select(UserSubscription).where(UserSubscription.user_id == user_id)
+    ).first()
+    if not sub:
+        return
+    if source == SOURCE_MONTHLY:
+        # If the month rolled over in between, usage was already reset: nothing to give back.
+        if sub.monthly_used <= 0:
+            return
+        sub.monthly_used -= 1
+    else:
+        sub.bonus_tokens += 1
+    sub.updated_at = datetime.now(timezone.utc)
+    session.add(sub)
+    session.commit()
+
+
 def check_and_consume_token(session: Session, user_id: str) -> tuple[bool, str]:
     """
     Check if user can run an analysis and consume one token if so.
 
     Returns (allowed: bool, reason: str).
     Draws from monthly allowance first, then bonus tokens.
+    (Kept for existing callers; consume_analysis also reports which pool was used.)
     """
-    sub = session.exec(
-        select(UserSubscription).where(UserSubscription.user_id == user_id)
-    ).first()
-
-    if not sub:
-        return False, "No active subscription found."
-
-    _apply_monthly_reset(session, sub)
-
-    if sub.subscription_status not in ("active", "cancelled"):
-        return False, "Your subscription is not active. Please renew to continue."
-
-    # Monthly allowance available
-    if sub.monthly_used < sub.monthly_limit:
-        sub.monthly_used += 1
-        sub.updated_at = datetime.now(timezone.utc)
-        session.add(sub)
-        session.commit()
-        return True, "ok"
-
-    # Fall back to bonus tokens
-    if sub.bonus_tokens > 0:
-        sub.bonus_tokens -= 1
-        sub.updated_at = datetime.now(timezone.utc)
-        session.add(sub)
-        session.commit()
-        return True, "ok"
-
-    return False, (
-        "You're out of analyses — your monthly allowance is used up and you have no purchased "
-        "analyses left. Purchase more on your Account page, or wait for next month's reset."
-    )
+    allowed, reason, _source = consume_analysis(session, user_id)
+    return allowed, reason
 
 
 def get_subscription_status(session: Session, user_id: str) -> Optional[str]:

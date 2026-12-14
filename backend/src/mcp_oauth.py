@@ -442,7 +442,7 @@ class UITrapsOAuthProvider(OAuthProvider):
             g.revoked = True  # rotate
             session.add(g)
             token = self._issue_tokens(session, client.client_id, g.subject,
-                                       scopes or refresh_token.scopes, refresh_token.resource)
+                                       scopes or refresh_token.scopes, g.resource)  # older mcp RefreshToken has no .resource
             session.commit()
             return token
 
@@ -453,9 +453,12 @@ class UITrapsOAuthProvider(OAuthProvider):
             g = self._find_grant(session, token, "access")
             if not g:
                 return None
+            # `subject` is a field only in newer mcp releases; also carry it in `claims` so the
+            # WordPress user ID survives on older ones (read back via _token_subject).
             return AccessToken(token=token, client_id=g.client_id,
                                scopes=g.scopes.split() if g.scopes else [],
-                               expires_at=_epoch(g.expires_at), resource=g.resource, subject=g.subject)
+                               expires_at=_epoch(g.expires_at), resource=g.resource, subject=g.subject,
+                               claims={"sub": g.subject})
 
     async def revoke_token(self, token) -> None:
         with Session(engine) as session:
@@ -502,6 +505,44 @@ def oauth_routes():
     return provider.get_routes(mcp_path=MCP_PATH)
 
 
+# ── Ending a subscriber's connector access ────────────────────────────────────
+
+def revoke_subscriber_access(session: Session, user_id: str) -> int:
+    """End a subscriber's connector sessions right away (their subscription expired).
+
+    Called from the WooCommerce "expired" webhook, so access stops now instead of at the next
+    periodic WordPress re-check. Every access and refresh token they hold is revoked, so their AI
+    tool must sign in again, and that sign-in asks WordPress, which will say no until they renew.
+    Returns how many tokens were revoked.
+    """
+    user_id = str(user_id)
+    grants = session.exec(
+        select(McpOAuthGrant).where(McpOAuthGrant.subject == user_id, McpOAuthGrant.revoked == False)  # noqa: E712
+    ).all()
+    for g in grants:
+        g.revoked = True
+        session.add(g)
+
+    sub = session.exec(select(McpSubscriber).where(McpSubscriber.user_id == user_id)).first()
+    if sub:
+        sub.active = False
+        sub.subscription_status = "expired"
+        sub.last_checked_at = _now()
+        session.add(sub)
+
+    key = session.exec(select(APIKey).where(APIKey.key == credit_key_for(user_id))).first()
+    if key:
+        key.is_active = False
+        key.updated_at = _now()
+        session.add(key)
+
+    session.commit()
+    if grants:
+        logger.info("[mcp-oauth] subscription expired for user %s — revoked %d connector token(s)",
+                    user_id, len(grants))
+    return len(grants)
+
+
 # ── Request authentication for /mcp ───────────────────────────────────────────
 
 @dataclass
@@ -511,6 +552,14 @@ class McpAuthResult:
     error: Optional[str] = None
 
 
+def _token_subject(access) -> Optional[str]:
+    """The WordPress user ID on an access token, whichever mcp release built the object."""
+    subject = getattr(access, "subject", None)
+    if not subject:
+        subject = (getattr(access, "claims", None) or {}).get("sub")
+    return subject or None
+
+
 def is_oauth_token(token: str) -> bool:
     return token.startswith(ACCESS_TOKEN_PREFIX)
 
@@ -518,11 +567,12 @@ def is_oauth_token(token: str) -> bool:
 async def authenticate_oauth_token(token: str) -> McpAuthResult:
     """Validate an OAuth access token and the subscriber's subscription (re-checked periodically)."""
     access = await provider.load_access_token(token)
-    if not access or not access.subject:
+    subject = _token_subject(access) if access else None
+    if not subject:
         return McpAuthResult(status=401, error="invalid_token")
 
     with Session(engine) as session:
-        sub = session.exec(select(McpSubscriber).where(McpSubscriber.user_id == access.subject)).first()
+        sub = session.exec(select(McpSubscriber).where(McpSubscriber.user_id == subject)).first()
     if not sub:
         return McpAuthResult(status=401, error="invalid_token")
 
