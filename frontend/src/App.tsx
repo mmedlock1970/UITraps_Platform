@@ -420,7 +420,7 @@ export const App: React.FC = () => {
 
     try {
       const correctedContext = extractContextCorrections(chatMessages, activeReport.originalContext);
-      const imageTimeout = Math.min(180000 + activeReport.originalFiles.length * 120000, 1800000);
+      const imageTimeout = Math.min(360000 + activeReport.originalFiles.length * 120000, 1800000);
 
       const result = await unifiedAsk({
         apiEndpoint,
@@ -476,7 +476,7 @@ export const App: React.FC = () => {
 
     try {
       const inputFiles = files.length > 0 ? files : [];
-      const imageTimeout = Math.min(180000 + (files.length || 1) * 120000, 1800000);
+      const imageTimeout = Math.min(360000 + (files.length || 1) * 120000, 1800000);
 
       const result = await unifiedAsk({
         apiEndpoint,

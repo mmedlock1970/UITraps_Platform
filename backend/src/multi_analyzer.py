@@ -326,6 +326,41 @@ class MultiAnalyzer:
                 "Please upload one image (multi-image aggregation is not supported for this profile)."
             )
 
+        # Several screens are ONE artifact: analyze them together through analyze_design, which
+        # gives 2–3 screens one pass and 4+ a whole-flow pass plus close looks in groups
+        # (src/screen_groups.py) — the same attention whatever form the screens arrive in. The
+        # result keeps the fields callers read here (html, markdown, statistics, frame_count).
+        # Beyond MAX_FLOW_SCREENS (long PDFs), and for self-serve/two-pass, screens are analyzed
+        # one at a time as before.
+        from .analyzer import MAX_FLOW_SCREENS
+        _opts = analysis_opts or {}
+        if (0 < len(image_paths) <= MAX_FLOW_SCREENS and _opts.get("profile") != "self-serve"
+                and _opts.get("mode", "single") != "twopass"):
+            if progress_callback:
+                progress_callback(1, 1, f"Analyzing {len(image_paths)} screens")
+            delay = 60
+            for attempt in range(3):
+                try:
+                    result = self.analyzer.analyze_design(
+                        design_file=image_paths[0], additional_design_files=list(image_paths[1:]),
+                        user_context=user_context, chat_context=chat_context, **_opts)
+                    break
+                except Exception as e:
+                    if '429' in str(e) and attempt < 2:
+                        time.sleep(delay)
+                        delay = min(delay * 2, 300)
+                    else:
+                        raise
+            result = dict(result)
+            result.update({
+                'raw': result.get('report'),
+                'analysis_type': 'multi_image',
+                'frame_count': len(image_paths),
+                'successful_count': len(image_paths),
+                'failed_count': 0,
+            })
+            return result
+
         results = []
         total = len(image_paths)
 

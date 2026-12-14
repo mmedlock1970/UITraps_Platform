@@ -178,7 +178,7 @@ def test_api_ask_success_keeps_charge_tops_up_and_reports(monkeypatch):
 
     out = asyncio.run(ok())
     assert given_back == [] and extra == [2]
-    assert out == {"success": True, "credits_used": 3, "credits_remaining": 7}
+    assert out == {"success": True, "credits_used": 3, "credits_remaining": 7, "screens_found": 25}
 
 
 def test_api_ask_route_keeps_its_parameters():

@@ -165,6 +165,16 @@ def _commit(credits: int, screens: "int | None" = None) -> dict:
     return {"credits_used": credits, "credits_remaining": max(0, limit - used)}
 
 
+def _screens_found(result: dict, fallback: int) -> int:
+    """Screens the analysis actually analyzed (screens found in an image, else one per image/page/
+    frame) — what subscribers are billed for. Falls back to the size-based count."""
+    try:
+        n = int(((result or {}).get("metadata") or {}).get("screens_found") or 0)
+    except (TypeError, ValueError, AttributeError):
+        n = 0
+    return n if n > 0 else fallback
+
+
 # ── Base64 / temp-file helpers ────────────────────────────────────────────────
 
 def _b64_to_temp(b64: str, suffix: str) -> str:
@@ -199,7 +209,7 @@ def analyze_screenshots(
     """
     Analyze UI screenshots for usability traps (1–10 images).
 
-    Costs 1 credit per 10 screens (by size) from a subscriber's balance (API keys: 1 credit per image). Provide base64-encoded PNG or JPEG screenshots.
+    Costs 1 credit per 10 screens from a subscriber's balance (API keys: 1 credit per image). A single image that shows several screens (a flow diagram, a board of mockups) counts each screen. Provide base64-encoded PNG or JPEG screenshots.
     Data-URI format ("data:image/png;base64,...") is also accepted.
 
     Args:
@@ -213,7 +223,7 @@ def analyze_screenshots(
         content_type: One of: website | mobile_app | desktop_app | game | other
 
     Returns:
-        report_markdown, report_html, statistics, frame_count, credits_used, credits_remaining
+        report_markdown, report_html, statistics, frame_count, screens_found, credits_used, credits_remaining
     """
     count = len(images_base64)
     if not 1 <= count <= 10:
@@ -244,7 +254,8 @@ def analyze_screenshots(
             "report_html": result.get("html", ""),
             "statistics": result.get("statistics", {}),
             "frame_count": result.get("frame_count", count),
-            **_commit(count, screens),
+            "screens_found": _screens_found(result, screens),
+            **_commit(count, _screens_found(result, screens)),
         }
 
     except Exception as e:
@@ -271,7 +282,7 @@ def analyze_figma(
     """
     Analyze a Figma file for UI usability traps.
 
-    Exports frames from Figma and analyzes each screen. Costs 1 credit per 10 screens (by size) from a subscriber's balance (API keys: 1 credit per frame).
+    Exports frames from Figma and analyzes them as one flow. Costs 1 credit per 10 screens from a subscriber's balance (API keys: 1 credit per frame).
     Prototype flows are analyzed for multi-screen trap detection.
     Requires FIGMA_TOKEN to be configured on the UITraps server.
 
@@ -285,7 +296,7 @@ def analyze_figma(
         max_frames: Maximum frames to export and analyze. Range 1–20 (default 10).
 
     Returns:
-        report_html, statistics, site_summary, pages_analyzed, file_name, credits_used, credits_remaining
+        report_html, statistics, site_summary, pages_analyzed, screens_found (up to 12 frames), file_name, credits_used, credits_remaining
     """
     if not os.environ.get("FIGMA_TOKEN"):
         return {"error": "Figma analysis unavailable — FIGMA_TOKEN not configured on server."}
@@ -315,6 +326,31 @@ def analyze_figma(
             ok, err = _precheck(frame_count, screens)
             if not ok:
                 return {"error": err}
+
+            user_context = {
+                "users": users,
+                "tasks": tasks,
+                "format": format,
+                "content_type": content_type,
+            }
+            from .analyzer import MAX_FLOW_SCREENS
+            if frame_count <= MAX_FLOW_SCREENS:
+                # Same engine as the website's Figma flow: whole-flow pass + close looks in groups.
+                from .analyzer import UITrapsAnalyzer
+                result = UITrapsAnalyzer().analyze_flow_diagram(frames=frames, user_context=user_context)
+                report = result.get("report") or {}
+                found = _screens_found(result, screens)
+                return {
+                    "report_html": result.get("html", ""),
+                    "report_markdown": result.get("markdown", ""),
+                    "statistics": result.get("statistics", {}),
+                    "site_summary": {"summary_headline": report.get("summary_headline", ""),
+                                     "summary_narrative": report.get("summary_narrative", "")},
+                    "pages_analyzed": frame_count,
+                    "screens_found": found,
+                    "file_name": file_name,
+                    **_commit(frame_count, found),
+                }
 
             pages = [
                 {
@@ -361,7 +397,7 @@ def analyze_pdf(
     """
     Analyze a PDF document for usability traps.
 
-    Converts each PDF page to an image and analyzes it. Costs 1 credit per 10 screens (by size) from a subscriber's balance (API keys: 1 credit per page).
+    Converts each PDF page to an image and analyzes the pages together. Costs 1 credit per 10 screens from a subscriber's balance (API keys: 1 credit per page).
     Works well for forms, reports, presentations, and document-based interfaces.
 
     Args:
@@ -374,7 +410,7 @@ def analyze_pdf(
         max_pages: Maximum pages to analyze (1–20, default 20).
 
     Returns:
-        report_html, report_markdown, statistics, pages_analyzed, credits_used, credits_remaining
+        report_html, report_markdown, statistics, pages_analyzed, screens_found, credits_used, credits_remaining
     """
     from .pdf_analyzer import PdfAnalyzer, is_pymupdf_available
     from .report_generator import generate_site_report
@@ -403,15 +439,19 @@ def analyze_pdf(
             "content_type": content_type,
         }
         result = pdf_analyzer.analyze(tmp_path, user_context, max_pages=max_pages)
-        html = generate_site_report(result, file_name)
+        # Up to MAX_FLOW_SCREENS pages are analyzed together (one report with its own HTML);
+        # longer PDFs page by page, rendered as a site report as before.
+        html = result.get("html") if result.get("report") is not None else generate_site_report(result, file_name)
         actual_pages = result.get("pages_analyzed", pages_to_analyze)
+        found = _screens_found(result, screens_for_pdf_path(tmp_path, actual_pages))
 
         return {
             "report_html": html,
             "report_markdown": result.get("markdown", ""),
             "statistics": result.get("statistics", {}),
             "pages_analyzed": actual_pages,
-            **_commit(actual_pages, screens_for_pdf_path(tmp_path, actual_pages)),
+            "screens_found": found,
+            **_commit(actual_pages, found),
         }
 
     except Exception as e:
@@ -453,7 +493,7 @@ def analyze_video(
         max_frames: Maximum frames to extract and analyze. Range 5–20 (default 15).
 
     Returns:
-        report_markdown, report_html, statistics, frame_count, credits_used, credits_remaining
+        report_markdown, report_html, statistics, frame_count, screens_found, credits_used, credits_remaining
     """
     from .video_processor import is_ffmpeg_available, VideoProcessor
 

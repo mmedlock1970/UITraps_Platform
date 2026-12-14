@@ -183,7 +183,12 @@ def test_flow_over_cap_truncates_with_notice(tmp_path):
                                kb_version="v2", profile="default", report_style="trap",
                                mode="single", total_frames=23)
     assert r["status"] == "success"
-    assert len(_tool_calls(calls)) == 1               # still ONE cross-screen call over the frames
+    # Attention scales with screens (src/screen_groups.py): one whole-flow pass over all frames,
+    # close looks in groups of 3 (12 frames → 4 groups), and one duplicate check to merge them.
+    reports = [kw for kw in _tool_calls(calls) if kw["tools"][0]["name"] not in ("report_duplicates",)]
+    assert len(reports) == 1 + 4
+    assert sorted(_count_images(kw) for kw in reports) == [3, 3, 3, 3, MAX_FLOW_SCREENS]
+    assert len(_tool_calls(calls)) == 1 + 4 + 1
     assert f"Analyzed {MAX_FLOW_SCREENS} of 23 frames" in r["html"]
     assert f"{23 - MAX_FLOW_SCREENS} frames were not analyzed" in r["html"]
 

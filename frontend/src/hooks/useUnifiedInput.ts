@@ -440,7 +440,7 @@ export function useUnifiedInput(options: UseUnifiedInputOptions): UseUnifiedInpu
 
         // Scale timeout with file count: 3 min base + 2 min per file, max 30 min
         // Claude Vision with structured output (tool forcing) takes 60-120s per image
-        const imageTimeout = Math.min(180000 + files.length * 120000, 1800000);
+        const imageTimeout = Math.min(360000 + files.length * 120000, 1800000);
 
         const result = await unifiedAsk({
           apiEndpoint,

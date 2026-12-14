@@ -723,6 +723,7 @@ class UnifiedAskResponse(BaseModel):
     # Credits charged for this request and left afterwards (rule of 10; see src/credits.py).
     credits_used: Optional[int] = None
     credits_remaining: Optional[int] = None
+    screens_found: Optional[int] = None    # screens analyzed (what the credits were counted from)
 
 
 # --- Endpoints ---
@@ -2465,11 +2466,46 @@ _ask_billing: contextvars.ContextVar = contextvars.ContextVar("ask_billing", def
 
 
 def _note_ask_screens(screens: int) -> None:
-    """A branch of /api/ask that only learns the real screen count later (Figma flow, URL crawl)
-    records it here; after success the wrapper charges any extra credits it implies."""
+    """A branch of /api/ask that learns the real screen count during the work (screens found in an
+    image, Figma frames, URL crawl) records it here; after success the wrapper settles the bill to
+    that count, charging extra or giving back the difference (bill the screens we find)."""
     state = _ask_billing.get()
     if state is not None:
         state["screens"] = int(screens)
+
+
+def _note_result_screens(result) -> None:
+    """Record the screens an analysis actually analyzed (analyze_design metadata.screens_found)."""
+    try:
+        n = int(((result or {}).get("metadata") or {}).get("screens_found") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return
+    if n > 0:
+        _note_ask_screens(n)
+
+
+async def _in_thread(fn):
+    """Run blocking work off the event loop WITH this request's context, so the work can report the
+    screens it found to the request's billing record (a plain run_in_executor would not see it)."""
+    ctx = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, fn))
+
+
+def _give_back_some(session, user_id: str, allocations: list, n: int) -> int:
+    """Give back up to n credits from what this request took (purchased first, then monthly — the
+    reverse of how they were taken). Returns how many were given back."""
+    given = 0
+    for alloc in reversed(allocations or []):
+        if given >= n or not isinstance(alloc, dict):
+            continue
+        p = min(int(alloc.get("purchased", 0) or 0), n - given)
+        m = min(int(alloc.get("monthly", 0) or 0), n - given - p)
+        if p or m:
+            billing.give_back(session, user_id, {"monthly": m, "purchased": p})
+            alloc["purchased"] = int(alloc.get("purchased", 0) or 0) - p
+            alloc["monthly"] = int(alloc.get("monthly", 0) or 0) - m
+            given += p + m
+    return given
 
 
 async def _measure_upload_screens(files) -> int:
@@ -2516,10 +2552,15 @@ def _refund_ask_on_failure(fn):
                             if extra > 0:
                                 charged, _ = billing.charge(session, user_id, extra)
                                 state["credits"] += charged
+                            elif extra < 0:
+                                state["credits"] -= _give_back_some(
+                                    session, user_id, state["allocations"], -extra)
                         remaining = billing.remaining_analyses(session, user_id)
                     if isinstance(result, dict):
                         result.setdefault("credits_used", state["credits"])
                         result.setdefault("credits_remaining", remaining)
+                        if state["screens"] is not None:
+                            result.setdefault("screens_found", state["screens"])
                 except Exception:
                     logger.exception("[billing] could not settle credits for user %s", user_id)
             return result
@@ -2713,6 +2754,7 @@ async def unified_ask(
                         max_frames=MAX_FLOW_SCREENS
                     )
                     _frames = _figma_result['frames']
+                    # Provisional count by frame size; settled below to the screens analyzed.
                     _note_ask_screens(credits.screens_for_figma_frames(_frames))
                     _total_frames = _figma_result.get('total_frames', len(_frames))
                     # Truncate-with-notice (NOT hard-reject): a real Figma file the user didn't
@@ -2741,7 +2783,7 @@ async def unified_ask(
                     # and rev6 rendering as the image path — no flow-specific pipeline. Reuse the
                     # process singleton (warm Anthropic client + connection pool) rather than building
                     # a fresh analyzer per request, matching every other entry point.
-                    return get_analyzer().analyze_flow_diagram(
+                    _fres = get_analyzer().analyze_flow_diagram(
                         frames=_frames,
                         user_context=_fctx,
                         kb_version=kb_version,
@@ -2754,8 +2796,10 @@ async def unified_ask(
                         page_context=None,
                         total_frames=_total_frames,
                     )
+                    _note_result_screens(_fres)
+                    return _fres
             try:
-                _result = await asyncio.get_running_loop().run_in_executor(None, _run_flow_analysis)
+                _result = await _in_thread(_run_flow_analysis)
                 return {
                     "success": True,
                     "mode": "analysis",
@@ -2846,7 +2890,8 @@ async def unified_ask(
                                 mode=mode,
                                 profile=profile,
                             )
-                        result = await asyncio.get_running_loop().run_in_executor(None, _run_pdf_analysis)
+                        result = await _in_thread(_run_pdf_analysis)
+                        _note_result_screens(result)
                         save_analysis_report(
                             analysis_result=result,
                             analysis_type="single_image",
@@ -2868,7 +2913,8 @@ async def unified_ask(
                             return get_multi_analyzer().analyze_images(
                                 _pdf_img_paths, user_context, chat_context=chat_context, analysis_opts=_multi_opts
                             )
-                        result = await asyncio.get_running_loop().run_in_executor(None, _run_multi_pdf_analysis)
+                        result = await _in_thread(_run_multi_pdf_analysis)
+                        _note_result_screens(result)
                         save_analysis_report(
                             analysis_result=result,
                             analysis_type="multi_image",
@@ -2934,7 +2980,8 @@ async def unified_ask(
                     )
                 # Run the blocking multi-pass analysis off the event loop so it doesn't
                 # stall other requests for its whole (possibly minutes-long) duration.
-                result = await asyncio.get_running_loop().run_in_executor(None, _run_single_analysis)
+                result = await _in_thread(_run_single_analysis)
+                _note_result_screens(result)
                 logger.info("[/api/ask analysis] analyze_design complete")
 
                 save_analysis_report(
@@ -3011,7 +3058,8 @@ async def unified_ask(
                         profile=profile,
                         user_id=user_id,
                     )
-                result = await asyncio.get_running_loop().run_in_executor(None, _run_multi_analysis)
+                result = await _in_thread(_run_multi_analysis)
+                _note_result_screens(result)
                 save_analysis_report(
                     analysis_result=result,
                     analysis_type="multi_image",
@@ -3074,7 +3122,8 @@ async def unified_ask(
                     mode=mode,
                     profile=profile,
                 )
-            result = await asyncio.get_running_loop().run_in_executor(None, _run_hybrid_analysis)
+            result = await _in_thread(_run_hybrid_analysis)
+            _note_result_screens(result)
 
             # If chat is available, also answer the question with RAG + analysis context
             chat_response = None

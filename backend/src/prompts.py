@@ -569,21 +569,40 @@ def build_system_prompt(
         ]
 
 
-def build_multi_screen_blocks(image_dicts: list) -> list:
+def build_multi_screen_blocks(image_dicts: list, labels: list = None, part_of: tuple = None) -> list:
     """Frame + interleave 0-based SCREEN labels with image content blocks for multi-screen
     (flow) analysis, so the model treats the images as ONE flow and can map each finding's
     regions[].screen_index to a specific screen. Returns a content list suitable for passing
     as build_user_message(image_data_list=...). Mechanical framing only — the flow-level
-    reasoning (KB G7) lives in the knowledge base, not here."""
+    reasoning (KB G7) lives in the knowledge base, not here.
+
+    labels: optional per-screen names (e.g. the caption a flow diagram gives each screen).
+    part_of: (first_screen_number, last_screen_number, total_screens), 1-based, when these
+      images are one GROUP of a larger flow that is analyzed in groups plus a whole-flow pass
+      (src/screen_groups.py). Tells the model its view is partial, so it looks closely at these
+      screens and does not report as missing something that may sit on a screen it cannot see."""
     n = len(image_dicts)
-    blocks = [{"type": "text", "text": (
-        f"The following {n} images are sequential SCREENS of a SINGLE user flow, in the order "
-        f"provided. Treat them together as one flow, not {n} unrelated screenshots. Each screen "
-        f"is labeled [SCREEN i] with a 0-based index; use that exact index for every "
-        f"regions[].screen_index you emit."
-    )}]
+    if part_of:
+        first, last, total = part_of
+        intro = (
+            f"The following {n} image{'s are' if n != 1 else ' is'} screen{'s' if n != 1 else ''} "
+            f"{first}–{last} of a larger {total}-screen user flow, in flow order. The other screens "
+            f"are reviewed separately, and a separate pass reviews the flow as a whole. Look closely "
+            f"at every screen shown here. Do not report something as missing from the flow when it "
+            f"could be on a screen you cannot see. Each screen is labeled [SCREEN i] with a 0-based "
+            f"index; use that exact index for every regions[].screen_index you emit."
+        )
+    else:
+        intro = (
+            f"The following {n} images are sequential SCREENS of a SINGLE user flow, in the order "
+            f"provided. Treat them together as one flow, not {n} unrelated screenshots. Each screen "
+            f"is labeled [SCREEN i] with a 0-based index; use that exact index for every "
+            f"regions[].screen_index you emit."
+        )
+    blocks = [{"type": "text", "text": intro}]
     for i, img in enumerate(image_dicts):
-        blocks.append({"type": "text", "text": f"[SCREEN {i}]"})
+        name = (labels[i] if labels and i < len(labels) else "") or ""
+        blocks.append({"type": "text", "text": f"[SCREEN {i}]" + (f" {name}" if name else "")})
         blocks.append(img)
     return blocks
 

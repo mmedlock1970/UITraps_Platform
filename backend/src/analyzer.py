@@ -13,7 +13,10 @@ import base64
 import hashlib
 import json
 import logging
+import contextvars
 import re
+import tempfile
+import threading
 import time
 from typing import Dict, Any, List, Optional, Tuple
 from pathlib import Path
@@ -77,6 +80,12 @@ _MODEL_PRICING = {
 # the model to the structured-output tool via a system-prompt instruction instead. Every analyzer
 # call routes through _create_message, which applies this before streaming/creating.
 _CURRENT_GEN_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
+
+# Set (to a threading.Event) by a caller that wants to know when its model call has started
+# answering — i.e. the prompt has been read and its cached part is now reusable by other calls.
+# Used by _screen_passes so the close-look passes reuse the whole-flow pass's cached knowledge base
+# instead of each paying to cache it again.
+_CALL_STARTED: contextvars.ContextVar = contextvars.ContextVar("uitraps_call_started", default=None)
 
 
 def _normalize_for_model(kwargs: dict) -> dict:
@@ -151,6 +160,7 @@ try:
     from .knowledge_base import get_chunks_for_traps
     from . import pack_generator
     from . import run_logger
+    from . import screen_groups
 except ImportError:
     # Fallback for direct script execution
     from validators import validate_file_format, validate_context, is_figma_url
@@ -169,6 +179,7 @@ except ImportError:
     from knowledge_base import get_chunks_for_traps
     import pack_generator
     import run_logger
+    import screen_groups
 
 
 class UITrapsAnalyzer:
@@ -308,15 +319,52 @@ class UITrapsAnalyzer:
                 f"Multi-screen flow analysis supports at most {MAX_FLOW_SCREENS} screens in one "
                 f"analysis; received {len(_design_files)}. Please submit {MAX_FLOW_SCREENS} or fewer."
             )
+        # Attention that scales with the number of screens (src/screen_groups.py): 4+ screens, or
+        # one image that turns out to hold several screens (a flow diagram, a Figma frame of
+        # mockups), get a whole-flow pass PLUS close looks in groups of ~3, merged into one report.
+        # Applies to the standard one-pass analysis; self-serve and two-pass keep their own shape.
+        _screen_plan = None
+        _screen_tmp = None
+        _finder_usage = None
+        if not _self_serve and mode != "twopass":
+            if len(_design_files) >= screen_groups.MIN_SCREENS_FOR_GROUPS:
+                _screen_plan = {"screens": list(_design_files), "labels": None, "flow_image": None}
+            elif len(_design_files) == 1 and Path(design_file).suffix.lower() in (".png", ".jpg", ".jpeg"):
+                _boxes, _finder_usage = screen_groups.find_screens(self, design_file)
+                if _boxes:
+                    _screen_tmp = tempfile.TemporaryDirectory(prefix="uitraps_screens_")
+                    _crops = screen_groups.crop_screens(design_file, _boxes, _screen_tmp.name)
+                    _screen_plan = {"screens": _crops, "labels": [b["label"] for b in _boxes],
+                                    "flow_image": design_file}
+                    print(f"[UITraps] Found {len(_crops)} screens in one image; analyzing the whole "
+                          f"image plus the screens in groups")
+
         preloaded_images = None
-        if len(_design_files) > 1:
+        if len(_design_files) > 1 and _screen_plan is None:
             _image_dicts = [self._load_image(p) for p in _design_files]
             preloaded_images = build_multi_screen_blocks(_image_dicts)
 
         # Steps 2–5: Pass 1 visual analysis. Mode selects the architecture:
         #   "twopass" — detection→adjudication over sliced packs (new KBs only)
         #   "single"  — one call with the whole KB
-        if mode == "twopass" and is_new_kb(kb_version):
+        if _screen_plan is not None:
+            report = self._screen_passes(
+                _screen_plan,
+                user_context=user_context,
+                timeout=timeout,
+                kb_version=kb_version,
+                verbosity=verbosity,
+                pass1_model=pass1_model,
+                chat_context=chat_context,
+                page_context=page_context,
+                report_style=report_style,
+                profile=profile,
+            )
+            # Region crops index into: the screens, then (for a single image) the original image,
+            # which the whole-flow pass looked at.
+            _design_files = list(_screen_plan["screens"]) + (
+                [_screen_plan["flow_image"]] if _screen_plan["flow_image"] else [])
+        elif mode == "twopass" and is_new_kb(kb_version):
             report = self._twopass(
                 design_file=design_file,
                 user_context=user_context,
@@ -376,6 +424,13 @@ class UITrapsAnalyzer:
                 _usage_total[_k] += u.get(_k, 0) or 0
 
         _accrue_usage(report)
+        if _finder_usage:
+            for _k in _usage_total:
+                _usage_total[_k] += _finder_usage.get(_k, 0) or 0
+        # Screens analyzed, as the customer sees them: the screens found in one image, else one per
+        # file. Billing reads this (src/credits.py).
+        _screens_found = len(_screen_plan["screens"]) if _screen_plan else len(_design_files)
+        _screen_pass_info = report.pop("_screen_passes", None)
 
         # Step 6: Calculate metadata
         duration = time.time() - start_time
@@ -484,6 +539,9 @@ class UITrapsAnalyzer:
         metadata['mode'] = mode
         metadata['profile'] = profile
         metadata['truncated'] = _truncated
+        metadata['screens_found'] = _screens_found
+        if _screen_pass_info:
+            metadata['screen_passes'] = _screen_pass_info
         if _self_serve:
             # The output contract (tool schema + minimal instruction) is harness-provided and
             # identical in kind across all conditions — the KB material supplies content, not
@@ -551,6 +609,8 @@ class UITrapsAnalyzer:
         except Exception as _log_err:
             print(f"[UITraps] run-log skipped: {_log_err}")
 
+        if _screen_tmp is not None:
+            _screen_tmp.cleanup()
         return {
             "report": report,
             "metadata": metadata,
@@ -559,6 +619,66 @@ class UITrapsAnalyzer:
             "statistics": statistics,
             "status": "success"
         }
+
+    def _screen_passes(self, plan: Dict[str, Any], **common) -> Dict[str, Any]:
+        """Whole-flow pass + close-look passes in groups, run in parallel, merged into one raw
+        Pass-1 report (src/screen_groups.py). `plan`: screens (paths, flow order), labels (or
+        None), flow_image (the original image the screens were cut from, or None). The whole-flow
+        pass must succeed; a failed group is left out (its screens are still covered by the
+        whole-flow pass)."""
+        from concurrent.futures import ThreadPoolExecutor
+        screens, labels, flow_image = plan["screens"], plan.get("labels"), plan.get("flow_image")
+        n = len(screens)
+        images = [self._load_image(p) for p in screens]
+        groups = screen_groups.plan_groups(n)
+
+        # The close-look passes start once the whole-flow pass has begun answering: by then the
+        # knowledge base (the large, cached part of every pass's prompt) is cached, so they read it
+        # from the cache instead of each writing it again (~4x cheaper on that part).
+        started = threading.Event()
+
+        def _flow():
+            _CALL_STARTED.set(started)
+            try:
+                if flow_image:
+                    return self._pass1(design_file=flow_image, **common)
+                return self._pass1(design_file=screens[0],
+                                   preloaded_images=build_multi_screen_blocks(images, labels=labels), **common)
+            finally:
+                started.set()
+
+        def _group(rng):
+            a, b = rng
+            blocks = build_multi_screen_blocks(images[a:b], labels=(labels[a:b] if labels else None),
+                                               part_of=(a + 1, b, n))
+            return self._pass1(design_file=screens[a], preloaded_images=blocks, **common)
+
+        with ThreadPoolExecutor(max_workers=1 + len(groups)) as ex:
+            f_flow = ex.submit(_flow)
+            started.wait(timeout=90)
+            f_groups = [ex.submit(_group, g) for g in groups]
+            flow_rep = f_flow.result()
+            group_reps = []
+            for g, fut in zip(groups, f_groups):
+                try:
+                    group_reps.append(fut.result())
+                except Exception as e:
+                    logger.warning("[UITraps] close-look pass for screens %d-%d failed: %s", g[0] + 1, g[1], e)
+                    group_reps.append(None)
+
+        usages = [r.pop("_usage_last", None) for r in [flow_rep] + group_reps if isinstance(r, dict)]
+        truncated = any(bool(r.pop("_truncated", False)) for r in [flow_rep] + group_reps if isinstance(r, dict))
+        for r in group_reps:
+            if isinstance(r, dict):
+                r.pop("_pass_metrics", None)
+        flow_map = (lambda i: n) if flow_image else (lambda i: i)
+        merged, merge_usage = screen_groups.merge_reports(
+            self, flow_rep, flow_map, group_reps, [g[0] for g in groups])
+        merged["_usage_last"] = _sum_usage(*usages, merge_usage)
+        if truncated:
+            merged["_truncated"] = True
+        merged["_screen_passes"]["groups_failed"] = sum(1 for r in group_reps if r is None)
+        return merged
 
     def _crop_findings_regions(self, findings, image_paths) -> None:
         """Crop every finding's regions[] against the screen each box names (0-based
@@ -808,8 +928,18 @@ class UITrapsAnalyzer:
                     _streamable = False
                 if _streamable:
                     with _cm as _s:
+                        _started = _CALL_STARTED.get()
+                        if _started is not None:
+                            for _event in _s:      # first event = the prompt has been read
+                                break
+                            _started.set()
                         return _s.get_final_message()
-        return self.client.messages.create(**kwargs)
+        try:
+            return self.client.messages.create(**kwargs)
+        finally:
+            _started = _CALL_STARTED.get()
+            if _started is not None:
+                _started.set()
 
     def _pass1(
         self,
@@ -1479,7 +1609,7 @@ class UITrapsAnalyzer:
                 scale = MAX_SIDE / max(w, h)
                 new_w, new_h = int(w * scale), int(h * scale)
                 img = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-                print(f"[UITraps] Image resized {w}×{h} → {new_w}×{new_h}")
+                print(f"[UITraps] Image resized {w}x{h} -> {new_w}x{new_h}")
 
             buf = io.BytesIO()
             if media_type == 'image/jpeg':
