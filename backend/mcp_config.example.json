@@ -60,9 +60,10 @@
   },
 
   "available_tools": {
-    "analyze_screenshots": "Analyze 1–10 UI screenshots. 1 credit per image.",
-    "analyze_figma": "Analyze a Figma file by URL. 1 credit per frame.",
-    "analyze_pdf": "Analyze a PDF document. 1 credit per page.",
-    "analyze_video": "Analyze a screen recording. 1 credit per extracted frame."
+    "analyze_screenshots": "Analyze 1–10 UI screenshots. 1 credit per 10 screens.",
+    "analyze_figma": "Analyze a Figma file by URL. 1 credit per 10 screens.",
+    "analyze_pdf": "Analyze a PDF document. 1 credit per 10 screens.",
+    "analyze_video": "Analyze a screen recording. 1 credit per 10 frames.",
+    "ask_about_traps": "Ask about the UI Tenets & Traps framework. First 10 questions a day free, then 1 credit per 10."
   }
 }

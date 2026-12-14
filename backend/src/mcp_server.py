@@ -15,7 +15,8 @@ Billing: subscribers draw from the SAME balance as the website analyzer (monthly
   Plain API keys keep their per-key pool (1 per image/frame/page) in usage_service.py.
 
 Knowledge-base protection: the connector exposes NO tool that returns knowledge-base text.
-  Do not add one. Results are only reports for the user's own design.
+  Do not add one. Results are only reports for the user's own design, and ask_about_traps
+  returns only the assistant's answer to one question (no-reproduce rule, daily cap).
 
 Copyright © 2009-present UI Traps LLC. All Rights Reserved.
 """
@@ -42,7 +43,8 @@ logger = logging.getLogger(__name__)
 #   analyze_figma          →  /analyze-figma
 #   analyze_pdf            →  /analyze-pdf
 #   analyze_video          →  /analyze-video
-#   (Removed: ask_about_traps, get_trap_detection_rules, render_trap_report, run_trap_analysis.)
+#   ask_about_traps        →  /api/chat (same assistant; answers only, billed like chat per day)
+#   (Removed: get_trap_detection_rules, render_trap_report, run_trap_analysis.)
 #
 # What stays in sync automatically (no action needed):
 #   - Bug fixes and prompt changes in the analyzer service classes
@@ -57,7 +59,8 @@ mcp = FastMCP(
         "framework. Always provide 'users' (who uses the interface) and 'tasks' (what "
         "they are trying to accomplish) for the most accurate analysis. All analysis "
         "runs on UITraps servers — no design files are stored. Each analysis costs 1 "
-        "credit per 10 screens from your UI Traps balance, charged only when it succeeds."
+        "credit per 10 screens from your UI Traps balance, charged only when it succeeds. "
+        "Use ask_about_traps for questions about the framework: the first 10 each day are free."
     ),
 )
 
@@ -500,9 +503,150 @@ def analyze_video(
                 pass
 
 
+# ── Questions about the framework (answered on our server) ────────────────────
+# ask_about_traps answers ONE question on our server, using the same chat assistant as the website,
+# and returns only the answer text — never knowledge-base text, rules or prompts. The assistant's
+# system prompt forbids reproducing the knowledge base (CRITICAL RULE 8 in chat/system_prompt.py).
+#
+# Billed like the website chat, counted per caller per day (UTC): the first FREE_CHAT_TURNS
+# questions each day are free, then 1 credit per CHAT_TURNS_PER_CREDIT questions (src/credits.py).
+# A daily cap (MCP_QA_DAILY_CAP, default 100) stops bulk extraction by many small questions.
+
+_QA_AUDIT_TYPE = "mcp_question"
+_qa_chat_service = None
+
+
+def _qa_daily_cap() -> int:
+    try:
+        return max(1, int(os.environ.get("MCP_QA_DAILY_CAP", "100")))
+    except ValueError:
+        return 100
+
+
+def _get_qa_chat_service():
+    """The website's chat assistant (whole KB as cached context). None if no Anthropic key."""
+    global _qa_chat_service
+    if _qa_chat_service is None:
+        key = os.environ.get("ANTHROPIC_API_KEY", "")
+        if not key:
+            return None
+        from .chat.ai_service import ChatAIService
+        from .chat.chat_service import ChatService
+        _qa_chat_service = ChatService(ChatAIService(
+            anthropic_api_key=key,
+            model=os.environ.get("CHAT_AI_MODEL", "claude-sonnet-5-5"),
+            max_tokens=int(os.environ.get("CHAT_MAX_TOKENS", "16000")),
+            temperature=float(os.environ.get("CHAT_TEMPERATURE", "0.7")),
+        ))
+    return _qa_chat_service
+
+
+def _questions_today(session, api_key: str) -> int:
+    """How many questions this caller has had answered since midnight UTC."""
+    from datetime import datetime
+    from sqlmodel import select, func
+    from .database import APIKey, AnalysisAudit
+    db_key = session.exec(select(APIKey).where(APIKey.key == api_key)).first()
+    if not db_key:
+        return 0
+    midnight = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    return session.exec(
+        select(func.count()).select_from(AnalysisAudit).where(
+            AnalysisAudit.api_key_id == db_key.id,
+            AnalysisAudit.analysis_type == _QA_AUDIT_TYPE,
+            AnalysisAudit.created_at >= midnight,
+        )
+    ).one()
+
+
+@_keyed_tool
+def ask_about_traps(question: str, conversation_history: "list[dict] | None" = None) -> dict:
+    """
+    Ask a question about the UI Tenets & Traps framework: what a trap means, how to tell two
+    traps apart, which traps to watch for in a design, or how to fix a finding from a report.
+
+    Answers come from UI Traps' own assistant, running on UI Traps servers. Your first 10
+    questions each day are free; after that, 1 credit per 10 questions, from the same balance
+    as your analyses. Ask about specific traps or situations — the assistant explains the
+    framework in its own words and will not reproduce the knowledge base.
+
+    Args:
+        question: Your question.
+        conversation_history: Optional earlier messages in this conversation, for follow-ups.
+                              Format: [{"role": "user" | "assistant", "content": "..."}, ...]
+
+    Returns:
+        response, questions_today, credits_used, credits_remaining
+    """
+    from sqlmodel import Session
+    from .database import engine
+    from .credits import chat_turn_credit
+    from .usage_service import get_usage, get_monthly_limit, increment_usage, log_analysis
+
+    question = (question or "").strip()
+    if not question:
+        return {"error": "Please include a question."}
+    if len(question) > 4000:
+        return {"error": "That question is too long. Please keep it under 4,000 characters."}
+
+    api_key = mcp_api_key.get()
+    if not api_key:
+        return {"error": "No authenticated API key in context."}
+
+    with Session(engine) as session:
+        asked = _questions_today(session, api_key)
+    if asked >= _qa_daily_cap():
+        return {"error": f"Daily limit reached: {_qa_daily_cap()} questions per day. "
+                         "Please try again tomorrow."}
+
+    turn = asked + 1
+    due = chat_turn_credit(turn)
+    user_id = _subscriber_id()
+    if due:
+        ok, msg = _precheck(due)
+        if not ok:
+            return {"error": msg}
+    # Free questions need no balance check: sign-in already requires an active subscription
+    # (as on the website, where free chat turns need no credits).
+
+    service = _get_qa_chat_service()
+    if service is None:
+        return {"error": "The question service is not configured."}
+    history = [m for m in (conversation_history or [])
+               if isinstance(m, dict) and m.get("role") in ("user", "assistant")
+               and isinstance(m.get("content"), str)][-20:]
+    try:
+        result = service.handle_chat(question, history)
+    except Exception as e:
+        logger.error("ask_about_traps error: %s", e)
+        return {"error": "Sorry, the question could not be answered just now. You were not charged."}
+
+    # Success: record the question (this is what the daily count reads), then charge if due.
+    if user_id is not None:
+        from . import billing
+        with Session(engine) as session:
+            charged, remaining = billing.charge(session, user_id, due) if due else (
+                0, billing.remaining_analyses(session, user_id))
+            log_analysis(session, api_key, "/mcp", _QA_AUDIT_TYPE, charged, "success")
+    else:
+        monthly_limit = int(os.environ.get("MONTHLY_LIMIT", "20"))
+        with Session(engine) as session:
+            limit = get_monthly_limit(session, api_key, monthly_limit)
+            used = increment_usage(session, api_key, due, limit) if due else get_usage(session, api_key)
+            log_analysis(session, api_key, "/mcp", _QA_AUDIT_TYPE, due, "success")
+        charged, remaining = due, max(0, limit - used)
+
+    return {
+        "response": result["response"],
+        "questions_today": turn,
+        "credits_used": charged,
+        "credits_remaining": remaining,
+    }
+
+
 # ── Removed: knowledge-base tools ─────────────────────────────────────────────
-# ask_about_traps, get_trap_detection_rules, render_trap_report and the run_trap_analysis prompt
-# were removed: they handed the knowledge base (or a Claude primed with all of it) to the caller's
+# get_trap_detection_rules, render_trap_report, the run_trap_analysis prompt and the old
+# ask_about_traps (free, unlimited) were removed: they handed the knowledge base (or a Claude primed with all of it) to the caller's
 # AI app, and had that app run the analysis itself. All analysis now runs on our server through
 # the analyze_* tools, which return only results for the user's own design.
 # (The /r/{token} route in app.py still serves reports rendered before removal until they expire.)

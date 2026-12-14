@@ -136,15 +136,16 @@ def test_webhook_secret_must_match(prod, monkeypatch):
 
 # ── Connector surface ─────────────────────────────────────────────────────────
 
-def test_connector_exposes_only_analysis_tools():
+def test_connector_exposes_only_analysis_and_question_tools():
     tools = {t.name for t in asyncio.run(mcp.list_tools())}
-    assert tools == {"analyze_screenshots", "analyze_figma", "analyze_pdf", "analyze_video"}
+    assert tools == {"analyze_screenshots", "analyze_figma", "analyze_pdf", "analyze_video",
+                     "ask_about_traps"}
 
 
 def test_connector_has_no_prompts_and_no_kb_tools():
     assert asyncio.run(mcp.list_prompts()) == []
     tools = {t.name for t in asyncio.run(mcp.list_tools())}
-    for removed in ("get_trap_detection_rules", "ask_about_traps", "render_trap_report"):
+    for removed in ("get_trap_detection_rules", "render_trap_report"):
         assert removed not in tools
 
 
