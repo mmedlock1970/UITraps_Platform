@@ -38,6 +38,19 @@ MCP_INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 
 
+@pytest.fixture(autouse=True)
+def _fresh_code_limit():
+    """The local test database persists between runs, so sign-in codes from earlier runs counted
+    toward the 5-codes-per-email-per-hour limit and failed these tests after a few runs in an hour.
+    Start each test with no recent codes for the test addresses."""
+    from src.database import McpSignInRequest
+    with Session(engine) as s:
+        for r in s.exec(select(McpSignInRequest).where(McpSignInRequest.email.like("%@example.com"))).all():
+            s.delete(r)
+        s.commit()
+    yield
+
+
 @pytest.fixture()
 def wp(monkeypatch):
     """Fake WordPress subscription-check + capture emailed codes."""

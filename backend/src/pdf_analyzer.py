@@ -197,7 +197,10 @@ class PdfAnalyzer:
             base_analyzer = UITrapsAnalyzer()
             multi_analyzer = MultiAnalyzer(base_analyzer)
 
-            result = multi_analyzer.analyze_images(image_paths, pdf_context)
+            from .analyzer import skipped_notice
+            _notice = skipped_notice(len(image_paths), pdf_info.get('page_count'), "page")
+            result = multi_analyzer.analyze_images(
+                image_paths, pdf_context, analysis_opts=({"frame_notice": _notice} if _notice else None))
 
             # Add PDF-specific metadata
             result['pdf_info'] = pdf_info

@@ -10,8 +10,9 @@ Authentication: Authorization: Bearer <credential> header, validated by the midd
   Fails closed: nothing else is accepted in production.
 
 Billing: subscribers draw from the SAME balance as the website analyzer (monthly allowance,
-  then purchased extras), by the rule of 10: 1 credit per 10 screens, measured by size. Charged only after the analysis
-  succeeds; every result reports credits_used and credits_remaining. See src/billing.py.
+  then purchased extras), by the rule of 10: 1 credit per 10 screens found (a single image showing
+  several screens counts each one; see src/screen_groups.py). Charged only after the analysis
+  succeeds; every result reports screens_found, credits_used and credits_remaining. See src/billing.py.
   Plain API keys keep their per-key pool (1 per image/frame/page) in usage_service.py.
 
 Knowledge-base protection: the connector exposes NO tool that returns knowledge-base text.
@@ -293,10 +294,11 @@ def analyze_figma(
         tasks: What they are trying to accomplish.
         format: Format description (default "Figma design").
         content_type: website | mobile_app | desktop_app | game | other
-        max_frames: Maximum frames to export and analyze. Range 1–20 (default 10).
+        max_frames: Maximum frames to export and analyze. Range 1–20 (default 10). If the file has
+                    more, the report says how many were not analyzed.
 
     Returns:
-        report_html, statistics, site_summary, pages_analyzed, screens_found (up to 12 frames), file_name, credits_used, credits_remaining
+        report_html, report_markdown, statistics, site_summary, pages_analyzed, screens_found, file_name, credits_used, credits_remaining
     """
     if not os.environ.get("FIGMA_TOKEN"):
         return {"error": "Figma analysis unavailable — FIGMA_TOKEN not configured on server."}
@@ -337,7 +339,9 @@ def analyze_figma(
             if frame_count <= MAX_FLOW_SCREENS:
                 # Same engine as the website's Figma flow: whole-flow pass + close looks in groups.
                 from .analyzer import UITrapsAnalyzer
-                result = UITrapsAnalyzer().analyze_flow_diagram(frames=frames, user_context=user_context)
+                result = UITrapsAnalyzer().analyze_flow_diagram(
+                    frames=frames, user_context=user_context,
+                    total_frames=figma_result.get("total_frames", frame_count))
                 report = result.get("report") or {}
                 found = _screens_found(result, screens)
                 return {
@@ -407,7 +411,8 @@ def analyze_pdf(
         tasks: What they are trying to accomplish (e.g. "complete and submit the form").
         file_name: Original filename for report context (e.g. "intake-form-v3.pdf").
         content_type: Content type (default "pdf_document").
-        max_pages: Maximum pages to analyze (1–20, default 20).
+        max_pages: Maximum pages to analyze (1–20, default 20). If the PDF has more, the report
+                   says how many were not analyzed.
 
     Returns:
         report_html, report_markdown, statistics, pages_analyzed, screens_found, credits_used, credits_remaining
@@ -439,8 +444,8 @@ def analyze_pdf(
             "content_type": content_type,
         }
         result = pdf_analyzer.analyze(tmp_path, user_context, max_pages=max_pages)
-        # Up to MAX_FLOW_SCREENS pages are analyzed together (one report with its own HTML);
-        # longer PDFs page by page, rendered as a site report as before.
+        # Pages are analyzed together (one report with its own HTML); the page-by-page site report
+        # remains only as a fallback for results without a combined report.
         html = result.get("html") if result.get("report") is not None else generate_site_report(result, file_name)
         actual_pages = result.get("pages_analyzed", pages_to_analyze)
         found = _screens_found(result, screens_for_pdf_path(tmp_path, actual_pages))

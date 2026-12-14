@@ -32,7 +32,7 @@ from fastapi.responses import JSONResponse, HTMLResponse
 from pydantic import BaseModel
 
 # Import the existing analyzer
-from src.analyzer import UITrapsAnalyzer, MAX_FLOW_SCREENS
+from src.analyzer import UITrapsAnalyzer, MAX_FLOW_SCREENS, skipped_notice
 from src.multi_analyzer import MultiAnalyzer
 from src.estimator import (
     estimate_single_image,
@@ -2858,6 +2858,11 @@ async def unified_ask(
                     _pdf_img_paths = [p for p, _ in _page_tuples]
                     if not _pdf_img_paths:
                         raise HTTPException(status_code=400, detail="No pages could be extracted from the PDF.")
+                    try:
+                        _pdf_total_pages = _pdf_analyzer_inst.get_pdf_info(_pdf_tmp_path).get("page_count")
+                    except Exception:
+                        _pdf_total_pages = None
+                    _pdf_notice = skipped_notice(len(_pdf_img_paths), _pdf_total_pages, "page")
 
                     user_context = {
                         "users": users, "tasks": tasks, "format": format,
@@ -2889,6 +2894,7 @@ async def unified_ask(
                                 thorough_mode=(thorough_mode == 'true'),
                                 mode=mode,
                                 profile=profile,
+                                frame_notice=_pdf_notice,
                             )
                         result = await _in_thread(_run_pdf_analysis)
                         _note_result_screens(result)
@@ -2909,6 +2915,8 @@ async def unified_ask(
                         }
                     else:
                         _multi_opts = {"kb_version": kb_version, "verbosity": verbosity, "pass1_model": pass1_model, "thorough_mode": (thorough_mode == 'true'), "mode": mode, "profile": profile}
+                        if _pdf_notice:
+                            _multi_opts["frame_notice"] = _pdf_notice
                         def _run_multi_pdf_analysis():
                             return get_multi_analyzer().analyze_images(
                                 _pdf_img_paths, user_context, chat_context=chat_context, analysis_opts=_multi_opts

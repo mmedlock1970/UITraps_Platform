@@ -31,10 +31,27 @@ logger = logging.getLogger(__name__)
 # streaming for high max_tokens; this floor is the low-risk fix pending that.)
 _ANALYSIS_API_TIMEOUT_S = 600
 
-# Multi-screen (flow) analysis sends all screens in ONE call; the output ceiling and cross-screen
-# reasoning are tuned for short flows. Hard-cap the screen count — a clear stop beats silent
-# output truncation or the model self-limiting. Revisit if longer flows are genuinely needed.
-MAX_FLOW_SCREENS = 12
+# Most screens one analysis takes. Beyond 3 screens the work is split (src/screen_groups.py): a
+# whole-flow pass over all screens plus close looks in groups of ~3, so detail does not thin out as
+# screens are added. Raised from 12 to 20 (2026-12-14); larger flows (~100) need the planned
+# large-flow design (time limits, request size) before this goes higher.
+MAX_FLOW_SCREENS = 20
+
+# Above this many screens, the whole-flow pass sees smaller copies (its job is how screens connect;
+# the close-look groups see every screen at full detail). Keeps one request well under the API's
+# size limit.
+FLOW_PASS_FULL_DETAIL_MAX = 12
+FLOW_PASS_REDUCED_SIDE = 1000
+
+
+def skipped_notice(analyzed: int, total: Optional[int], unit: str = "frame") -> Optional[str]:
+    """Report banner text when only part of a file was analyzed (e.g. the first 20 of 23 pages),
+    so a problem on an unanalyzed page is never mistaken for a miss. None when nothing was skipped."""
+    if not total or total <= analyzed:
+        return None
+    skipped = total - analyzed
+    return (f"Analyzed {analyzed} of {total} {unit}s in this file; {skipped} {unit}"
+            f"{'s' if skipped != 1 else ''} {'were' if skipped != 1 else 'was'} not analyzed.")
 
 
 def resolve_artifact_class(input_type: Optional[str], n_files: int) -> str:
@@ -341,7 +358,8 @@ class UITrapsAnalyzer:
 
         preloaded_images = None
         if len(_design_files) > 1 and _screen_plan is None:
-            _image_dicts = [self._load_image(p) for p in _design_files]
+            _side = FLOW_PASS_REDUCED_SIDE if len(_design_files) > FLOW_PASS_FULL_DETAIL_MAX else 1568
+            _image_dicts = [self._load_image(p, max_side=_side) for p in _design_files]
             preloaded_images = build_multi_screen_blocks(_image_dicts)
 
         # Steps 2–5: Pass 1 visual analysis. Mode selects the architecture:
@@ -642,8 +660,10 @@ class UITrapsAnalyzer:
             try:
                 if flow_image:
                     return self._pass1(design_file=flow_image, **common)
+                flow_images = images if n <= FLOW_PASS_FULL_DETAIL_MAX else [
+                    self._load_image(p, max_side=FLOW_PASS_REDUCED_SIDE) for p in screens]
                 return self._pass1(design_file=screens[0],
-                                   preloaded_images=build_multi_screen_blocks(images, labels=labels), **common)
+                                   preloaded_images=build_multi_screen_blocks(flow_images, labels=labels), **common)
             finally:
                 started.set()
 
@@ -876,14 +896,7 @@ class UITrapsAnalyzer:
         # report so a trap that lived on an un-analyzed frame reads as a truncation artifact, not
         # a KB miss. total_frames is the full pre-truncation count (analyze_figma_file.total_frames).
         _analyzed = len(valid_frames)
-        _frame_notice = None
-        if total_frames and total_frames > _analyzed:
-            _skipped = total_frames - _analyzed
-            _frame_notice = (
-                f"Analyzed {_analyzed} of {total_frames} frames in this file; "
-                f"{_skipped} frame{'s' if _skipped != 1 else ''} {'were' if _skipped != 1 else 'was'} "
-                f"not analyzed."
-            )
+        _frame_notice = skipped_notice(_analyzed, total_frames, "frame")
         return self.analyze_design(
             design_file=_paths[0],
             additional_design_files=_paths[1:],
@@ -1579,11 +1592,12 @@ class UITrapsAnalyzer:
         report["traps_checked_not_found"] = new_tcnf
 
 
-    def _load_image(self, image_path: str) -> Dict[str, Any]:
+    def _load_image(self, image_path: str, max_side: int = 1568) -> Dict[str, Any]:
         """
         Load image file and prepare for Claude vision API.
 
-        Resizes to 1568px max on the longest side before encoding.
+        Resizes to `max_side` (default 1568px) on the longest side before encoding. A smaller
+        max_side gives a reduced copy, encoded as JPEG to keep large multi-screen requests small.
         Claude Vision scales images to this limit internally anyway, so
         pre-resizing reduces upload payload and token count without any
         loss in what Claude can perceive.
@@ -1601,7 +1615,10 @@ class UITrapsAnalyzer:
         if not media_type:
             raise ValueError(f"Unsupported image format: {ext}")
 
-        MAX_SIDE = 1568
+        MAX_SIDE = max_side
+        _file_media_type = media_type
+        if max_side < 1568:
+            media_type = 'image/jpeg'
         try:
             img = Image.open(image_path)
             w, h = img.size
@@ -1625,6 +1642,7 @@ class UITrapsAnalyzer:
             image_data = base64.standard_b64encode(buf.getvalue()).decode('utf-8')
         except Exception as e:
             print(f"[UITraps] Image resize failed ({e}), using raw file")
+            media_type = _file_media_type
             with open(image_path, 'rb') as f:
                 image_data = base64.standard_b64encode(f.read()).decode('utf-8')
 

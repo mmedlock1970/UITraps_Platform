@@ -287,3 +287,31 @@ def test_connector_bills_screens_found():
     from src import mcp_server
     assert mcp_server._screens_found({"metadata": {"screens_found": 8}}, 1) == 8
     assert mcp_server._screens_found({}, 3) == 3
+
+
+def test_big_flow_whole_pass_uses_smaller_copies_groups_full_detail(tmp_path):
+    import base64, io
+    from src.analyzer import FLOW_PASS_FULL_DETAIL_MAX, FLOW_PASS_REDUCED_SIDE
+    a, calls = _analyzer([])
+    files = [_img(tmp_path, f"s{i}.png", (1400, 1400)) for i in range(FLOW_PASS_FULL_DETAIL_MAX + 2)]
+    a.analyze_design(design_file=files[0], additional_design_files=files[1:], user_context=_UC, kb_version="v2")
+    reports = [kw for kw in calls if kw.get("tools") and kw["tools"][0]["name"] not in ("report_screens", "report_duplicates")]
+
+    def sizes(kw):
+        out = []
+        for b in kw["messages"][0]["content"]:
+            if isinstance(b, dict) and b.get("type") == "image":
+                with Image.open(io.BytesIO(base64.b64decode(b["source"]["data"]))) as im:
+                    out.append((max(im.size), b["source"]["media_type"]))
+        return out
+    whole = max(reports, key=lambda kw: len(sizes(kw)))
+    assert all(side <= FLOW_PASS_REDUCED_SIDE and mt == "image/jpeg" for side, mt in sizes(whole))
+    group = min(reports, key=lambda kw: len(sizes(kw)))
+    assert all(side == 1400 for side, _ in sizes(group))      # close looks keep full detail
+
+
+def test_skipped_notice_wording():
+    from src.analyzer import skipped_notice
+    assert skipped_notice(20, 20, "page") is None and skipped_notice(5, None) is None
+    assert skipped_notice(20, 23, "page") == "Analyzed 20 of 23 pages in this file; 3 pages were not analyzed."
+    assert skipped_notice(10, 11, "frame").endswith("1 frame was not analyzed.")
