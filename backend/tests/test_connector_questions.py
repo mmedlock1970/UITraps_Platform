@@ -1,7 +1,7 @@
 """
 Connector question tool (ask_about_traps): answers on our server, returns only the answer,
-billed like chat but counted per caller per day (1 credit per 1-10 questions, no free questions), with a
-daily cap, and never charged when the answer fails.
+billed like chat, counted per caller per calendar month (1 credit per 1-10 questions, no free
+questions), with a daily cap, and never charged when the answer fails.
 """
 from datetime import datetime, timezone
 
@@ -77,7 +77,8 @@ def test_one_credit_per_one_to_ten_questions_a_day(engine, monkeypatch):
 def test_returns_only_the_answer(engine, monkeypatch):
     monkeypatch.setattr(mcp_server, "_qa_chat_service", _Chat())
     r = _ask("hello")
-    assert set(r) == {"response", "questions_today", "credits_used", "credits_remaining"}
+    assert set(r) == {"response", "questions_today", "questions_this_month", "credits_used",
+                      "credits_remaining"}
     assert r["response"] == "answer to hello"
 
 
@@ -156,3 +157,40 @@ def test_history_size_is_capped(engine, monkeypatch):
     sent = chat.calls[-1][1]
     assert all(len(m["content"]) <= 4000 for m in sent)
     assert sum(len(m["content"]) for m in sent) <= 20000
+
+
+def _backdate_questions(engine, when):
+    from src.database import AnalysisAudit
+    with Session(engine) as s:
+        for a in s.exec(select(AnalysisAudit).where(AnalysisAudit.analysis_type == "mcp_question")).all():
+            a.created_at = when
+            s.add(a)
+        s.commit()
+
+
+def test_questions_on_different_days_share_a_credit(engine, monkeypatch):
+    """Billing counts the whole month: 5 questions earlier in the month + 5 today = 1 credit."""
+    from datetime import timedelta
+    now = datetime.utcnow()
+    if now.day == 1:
+        pytest.skip("no earlier day this month to backdate to")
+    monkeypatch.setattr(mcp_server, "_qa_chat_service", _Chat())
+    for _ in range(5):
+        _ask()
+    _backdate_questions(engine, now - timedelta(days=1))
+    results = [_ask() for _ in range(6)]
+    assert [r["credits_used"] for r in results] == [0, 0, 0, 0, 0, 1]   # 6th-10th covered; 11th opens block 2
+    assert results[0]["questions_today"] == 1                          # daily cap counts today only
+    assert results[0]["questions_this_month"] == 6
+    assert _balance_used(engine) == 2
+
+
+def test_last_months_questions_do_not_count(engine, monkeypatch):
+    from datetime import timedelta
+    monkeypatch.setattr(mcp_server, "_qa_chat_service", _Chat())
+    for _ in range(5):
+        _ask()
+    month_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    _backdate_questions(engine, month_start - timedelta(days=1))
+    r = _ask()
+    assert r["credits_used"] == 1 and r["questions_this_month"] == 1

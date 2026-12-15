@@ -332,7 +332,7 @@ def test_charge_after_success_takes_what_is_left_never_more(db, monkeypatch):
 # ── Chat: 1 credit per 1-10 turns, from the first turn ─────────────────────────
 
 def test_chat_credits_due_turns_away_when_owed_and_empty(monkeypatch):
-    """Questions are counted on our server per subscriber per day, not from the browser's history."""
+    """Questions are counted on our server per subscriber per month, not from the browser's history."""
     monkeypatch.setenv("DEV_MODE", "false")
     monkeypatch.setattr(billing, "is_exempt", lambda uid: False)
     monkeypatch.setattr(app_module, "Session", _NoDbSession)
@@ -346,7 +346,7 @@ def test_chat_credits_due_turns_away_when_owed_and_empty(monkeypatch):
     assert ei.value.status_code == 402
     tally["v"] = (0, 0)
     with pytest.raises(HTTPException):
-        app_module._chat_credits_due("106", [])                          # 1st of the day: 1 credit
+        app_module._chat_credits_due("106", [])                          # 1st of the month: 1 credit
     assert app_module._chat_credits_due(None, []) == 0                   # not a subscriber
 
 

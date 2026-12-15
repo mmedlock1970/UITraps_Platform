@@ -358,15 +358,16 @@ _QUESTION_AUDIT_TYPE = "chat_question"
 
 
 def _website_question_tally(user_id: Optional[str]) -> tuple[int, int]:
-    """(questions answered, credits charged for them) for this subscriber on the website since
-    midnight UTC (all chats: general, report and /api/ask chat). Counted on OUR server from the
-    audit log, never from the conversation the browser sends (the browser trims it)."""
+    """(questions answered, credits charged for them) for this subscriber on the website this
+    calendar month (UTC) — the billing window: 1 credit per 10 questions however they're spread
+    (Steve, 2026-12-14). All chats: general, report and /api/ask chat. Counted on OUR server from
+    the audit log, never from the conversation the browser sends (the browser trims it)."""
     if not user_id:
         return 0, 0
     from datetime import datetime as _dt
     from sqlmodel import select as _select, func as _func
     from src.database import APIKey as _APIKey, AnalysisAudit as _Audit
-    midnight = _dt.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    month_start = _dt.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     try:
         with Session(engine) as session:
             db_key = session.exec(_select(_APIKey).where(_APIKey.key == billing.credit_key(user_id))).first()
@@ -376,22 +377,22 @@ def _website_question_tally(user_id: Optional[str]) -> tuple[int, int]:
                 _select(_func.count(), _func.coalesce(_func.sum(_Audit.credits_used), 0)).select_from(_Audit).where(
                     _Audit.api_key_id == db_key.id,
                     _Audit.analysis_type == _QUESTION_AUDIT_TYPE,
-                    _Audit.created_at >= midnight,
+                    _Audit.created_at >= month_start,
                 )
             ).one()
             return int(count or 0), int(charged or 0)
     except Exception:
-        logger.exception("[billing] could not read today's questions for user %s", user_id)
+        logger.exception("[billing] could not read this month's questions for user %s", user_id)
         return 0, 0
 
 
 def _website_questions_today(user_id: Optional[str]) -> int:
-    """Questions this subscriber has had answered on the website since midnight UTC."""
+    """Questions this subscriber has had answered on the website this month (name kept for callers)."""
     return _website_question_tally(user_id)[0]
 
 
 def _question_credits_due(user_id: Optional[str]) -> int:
-    """Credits the next question owes: what today's questions should have used in all (1 per
+    """Credits the next question owes: what this month's questions should have used in all (1 per
     1-10, including this one) minus what they did use. Self-correcting: if two questions run at
     once and the count slips, the next question settles the difference."""
     count, charged = _website_question_tally(user_id)
@@ -399,7 +400,7 @@ def _question_credits_due(user_id: Optional[str]) -> int:
 
 
 def _record_question(user_id: Optional[str], charged: int, endpoint: str) -> None:
-    """Count one answered website question for today's tally (and log any credit it used)."""
+    """Count one answered website question for this month's tally (and log any credit it used)."""
     if not user_id:
         return
     try:
@@ -2765,7 +2766,7 @@ async def unified_ask(
             )
 
     # Charge credits (src/credits.py): screenshots per file (1 per 1-10), PDFs/frames by the
-    # screens found (1 per 1-10), questions 1 per 1-10 a day. Skipped in dev mode and for smoke-test user IDs (SMOKE_TEST_USER_IDS).
+    # screens found (1 per 1-10), questions 1 per 1-10 a month. Skipped in dev mode and for smoke-test user IDs (SMOKE_TEST_USER_IDS).
     _dev_mode = os.environ.get("DEV_MODE", "false").lower() in ("true", "1", "yes")
     _smoke_users = {u.strip() for u in os.environ.get("SMOKE_TEST_USER_IDS", "").split(",") if u.strip()}
     _is_analysis = intent.mode in (IntentMode.ANALYSIS, IntentMode.HYBRID, IntentMode.URL_ANALYSIS)
@@ -2774,7 +2775,7 @@ async def unified_ask(
         if user_id not in _smoke_users:
             _billing_state = _ask_billing.get()
             if intent.mode == IntentMode.CHAT:
-                # Counted on our server per subscriber per day (see _website_questions_today).
+                # Counted on our server per subscriber per month (see _website_question_tally).
                 _credits_due = _question_credits_due(user_id)
             else:
                 # Hybrid (a question about a design) analyzes only the first file: bill only that.

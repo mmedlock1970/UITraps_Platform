@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 #   analyze_figma          →  /analyze-figma
 #   analyze_pdf            →  /analyze-pdf
 #   analyze_video          →  /analyze-video
-#   ask_about_traps        →  /api/chat (same assistant; answers only, billed like chat per day)
+#   ask_about_traps        →  /api/chat (same assistant; answers only, billed like chat: 1 credit per 10 a month)
 #   (Removed: get_trap_detection_rules, render_trap_report, run_trap_analysis.)
 #
 # What stays in sync automatically (no action needed):
@@ -63,7 +63,7 @@ mcp = FastMCP(
         "runs on UITraps servers — no design files are stored. One credit from your UI Traps "
         "balance = an analysis of up to 10 screenshots, or of one Figma frame or PDF showing up "
         "to 10 screens; bigger analyses cost more credits. Charged only when it succeeds. "
-        "Use ask_about_traps for questions about the framework: 1 credit per 1-10 questions a day."
+        "Use ask_about_traps for questions about the framework: 1 credit per 10 questions."
     ),
 )
 
@@ -535,8 +535,9 @@ def analyze_video(
 # and returns only the answer text — never knowledge-base text, rules or prompts. The assistant's
 # system prompt forbids reproducing the knowledge base (CRITICAL RULE 8 in chat/system_prompt.py).
 #
-# Billed like the website chat, counted per caller per day (UTC): 1 credit per 1-10 questions,
-# charged at questions 1, 11, 21, ... of the day (src/credits.py). No free questions.
+# Billed like the website chat, counted per caller per calendar month (UTC): 1 credit per 1-10
+# questions, charged at questions 1, 11, 21, ... of the month (src/credits.py). No free questions.
+# Separately, a daily cap (MCP_QA_DAILY_CAP) limits questions per day.
 # A daily cap (MCP_QA_DAILY_CAP, default 100) stops bulk extraction by many small questions.
 
 _QA_AUDIT_TYPE = "mcp_question"
@@ -571,24 +572,29 @@ def _get_qa_chat_service():
 
 
 def _questions_today(session, api_key: str) -> int:
-    """How many questions this caller has had answered since midnight UTC."""
-    return _question_tally(session, api_key)[0]
+    """How many questions this caller has had answered since midnight UTC (for the daily cap)."""
+    from datetime import datetime
+    midnight = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    return _question_tally(session, api_key, since=midnight)[0]
 
 
-def _question_tally(session, api_key: str) -> tuple[int, int]:
-    """(questions answered, credits charged for them) for this caller since midnight UTC."""
+def _question_tally(session, api_key: str, since=None) -> tuple[int, int]:
+    """(questions answered, credits charged for them) for this caller since `since` — by default
+    the start of the calendar month (UTC), which is the billing window: 1 credit per 10 questions
+    however they are spread over the month (Steve, 2026-12-14)."""
     from datetime import datetime
     from sqlmodel import select, func
     from .database import APIKey, AnalysisAudit
     db_key = session.exec(select(APIKey).where(APIKey.key == api_key)).first()
     if not db_key:
         return 0, 0
-    midnight = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    if since is None:
+        since = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     count, charged = session.exec(
         select(func.count(), func.coalesce(func.sum(AnalysisAudit.credits_used), 0)).select_from(AnalysisAudit).where(
             AnalysisAudit.api_key_id == db_key.id,
             AnalysisAudit.analysis_type == _QA_AUDIT_TYPE,
-            AnalysisAudit.created_at >= midnight,
+            AnalysisAudit.created_at >= since,
         )
     ).one()
     return int(count or 0), int(charged or 0)
@@ -600,10 +606,9 @@ def ask_about_traps(question: str, conversation_history: "list[dict] | None" = N
     Ask a question about the UI Tenets & Traps framework: what a trap means, how to tell two
     traps apart, which traps to watch for in a design, or how to fix a finding from a report.
 
-    Answers come from UI Traps' own assistant, running on UI Traps servers. Each day, 1 credit
-    covers 1-10 questions (charged at your 1st, 11th, 21st... question of the day), from the
-    same balance as your analyses. Ask about specific traps or situations — the assistant explains the
-    framework in its own words and will not reproduce the knowledge base.
+    Answers come from UI Traps' own assistant, running on UI Traps servers. 1 credit covers
+    10 questions (charged at your 1st, 11th, 21st... question of the month), from the same
+    balance as your analyses. Up to 100 questions a day.
 
     Args:
         question: Your question.
@@ -611,7 +616,7 @@ def ask_about_traps(question: str, conversation_history: "list[dict] | None" = N
                               Format: [{"role": "user" | "assistant", "content": "..."}, ...]
 
     Returns:
-        response, questions_today, credits_used, credits_remaining
+        response, questions_today, questions_this_month, credits_used, credits_remaining
     """
     from sqlmodel import Session
     from .database import engine
@@ -629,23 +634,24 @@ def ask_about_traps(question: str, conversation_history: "list[dict] | None" = N
         return {"error": "No authenticated API key in context."}
 
     with Session(engine) as session:
-        asked, charged_today = _question_tally(session, api_key)
-    if asked >= _qa_daily_cap():
+        asked_today = _questions_today(session, api_key)
+        asked_month, charged_month = _question_tally(session, api_key)
+    if asked_today >= _qa_daily_cap():
         return {"error": f"Daily limit reached: {_qa_daily_cap()} questions per day. "
                          "Please try again tomorrow."}
 
-    turn = asked + 1
-    # What today's questions should have used in all (1 per 1-10, including this one) minus what
-    # they did use: self-correcting if two questions ran at once and the count slipped.
+    turn = asked_today + 1
+    # What this month's questions should have used in all (1 per 1-10, including this one) minus
+    # what they did use: self-correcting if two questions ran at once and the count slipped.
     import math
     from .credits import CHAT_TURNS_PER_CREDIT
-    due = max(0, math.ceil(turn / CHAT_TURNS_PER_CREDIT) - charged_today)
+    due = max(0, math.ceil((asked_month + 1) / CHAT_TURNS_PER_CREDIT) - charged_month)
     user_id = _subscriber_id()
     if due:
         ok, msg = _precheck(due)
         if not ok:
             return {"error": msg}
-    # Questions already covered by today's open block need no balance check.
+    # Questions already covered by this month's open block need no balance check.
 
     service = _get_qa_chat_service()
     if service is None:
@@ -685,6 +691,7 @@ def ask_about_traps(question: str, conversation_history: "list[dict] | None" = N
     return {
         "response": result["response"],
         "questions_today": turn,
+        "questions_this_month": asked_month + 1,
         "credits_used": charged,
         "credits_remaining": remaining,
     }
