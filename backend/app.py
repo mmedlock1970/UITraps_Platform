@@ -1581,7 +1581,9 @@ async def get_chat(session_id: str, user: dict = Depends(get_current_user)):
 
 @app.post("/estimate-figma")
 async def estimate_figma(
-    figma_url: str = Form(..., description="Figma file URL")
+    figma_url: str = Form(..., description="Figma file URL"),
+    # Signed-in users only: the lookup uses our own Figma account (Steve, 2026-12-14).
+    user: dict = Depends(get_current_user),
 ):
     """
     Get estimate for Figma file analysis.

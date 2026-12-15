@@ -20,6 +20,8 @@ interface AnalyzerFormProps {
   purchaseUrl?: string;
   // Server address, for the credit estimate next to Run (PDF pages / Figma frame size).
   apiEndpoint?: string;
+  // Login token, for the Figma credit estimate (signed-in users only).
+  token?: string;
 }
 
 function platformToContentType(platform: string, productDomain: string): ContentType {
@@ -168,7 +170,7 @@ function parseTaskText(text: string): Array<{ name: string; description: string 
              .map(description => ({ name: '', description }));
 }
 
-export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled = false, initialValues, monthlyLeft, purchasedLeft, purchaseUrl, apiEndpoint }) => {
+export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled = false, initialValues, monthlyLeft, purchasedLeft, purchaseUrl, apiEndpoint, token }) => {
   const iv = initialValues;
 
   // Card 1 — Interface
@@ -245,7 +247,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
     } else if (link && /node-id=/.test(link) && apiEndpoint) {
       setCreditEstimate(null);
       const t = setTimeout(() => {
-        getFigmaEstimate({ apiEndpoint, figmaUrl: link })
+        getFigmaEstimate({ apiEndpoint, figmaUrl: link, token })
           .then(r => { if (!cancelled) setCreditEstimate({ credits: r.cost_estimate.credits, about: true }); })
           .catch(() => { /* leave the general rule showing */ });
       }, 600);
@@ -254,7 +256,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
       setCreditEstimate(null);
     }
     return () => { cancelled = true; };
-  }, [files, figmaLink, apiEndpoint]);
+  }, [files, figmaLink, apiEndpoint, token]);
   const hasDesign = files.length > 0 || /node-id=/.test(figmaLink);
   const creditsLeft = monthlyLeft != null && purchasedLeft != null ? monthlyLeft + purchasedLeft : null;
   const creditLine = !hasDesign ? null

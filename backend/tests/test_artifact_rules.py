@@ -105,3 +105,11 @@ def test_connector_figma_returns_the_instructions(monkeypatch):
     monkeypatch.setattr(fa.FigmaAnalyzer, "analyze_figma_file", refuse)
     out = mcp_server.analyze_figma("https://www.figma.com/design/abc/x", "u", "t")
     assert "Copy link to selection" in out["error"]
+
+
+def test_figma_estimate_requires_sign_in():
+    """The Figma cost estimate uses our Figma account: signed-in users only (Steve, 2026-12-14)."""
+    from fastapi.testclient import TestClient
+    import app as app_module
+    r = TestClient(app_module.app).post("/estimate-figma", data={"figma_url": "https://www.figma.com/design/ABC/x?node-id=1-2"})
+    assert r.status_code in (401, 403)

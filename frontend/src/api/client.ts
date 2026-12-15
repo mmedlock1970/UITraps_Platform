@@ -519,10 +519,12 @@ export interface FigmaEstimateOptions {
   apiEndpoint: string;
   figmaUrl: string;
   timeout?: number;
+  // Login token: the estimate is for signed-in users only.
+  token?: string;
 }
 
 export async function getFigmaEstimate(options: FigmaEstimateOptions): Promise<FigmaEstimateResponse> {
-  const { apiEndpoint, figmaUrl, timeout = 30000 } = options;
+  const { apiEndpoint, figmaUrl, timeout = 30000, token } = options;
 
   const formData = new FormData();
   formData.append('figma_url', figmaUrl);
@@ -533,6 +535,7 @@ export async function getFigmaEstimate(options: FigmaEstimateOptions): Promise<F
   try {
     const response = await fetch(`${apiEndpoint}/estimate-figma`, {
       method: 'POST',
+      headers: token ? { 'Authorization': `Bearer ${token}` } : undefined,
       body: formData,
       signal: controller.signal,
     });

@@ -573,7 +573,7 @@ export function useUnifiedInput(options: UseUnifiedInputOptions): UseUnifiedInpu
 
       if (urlToAnalyze) {
         // Only Figma URLs reach estimation — website URLs are intercepted earlier
-        est = await getFigmaEstimate({ apiEndpoint, figmaUrl: urlToAnalyze });
+        est = await getFigmaEstimate({ apiEndpoint, figmaUrl: urlToAnalyze, token });
         setPendingUrl(urlToAnalyze);
       } else if (files.length === 1 && isPdfFile(files[0])) {
         // PDF estimate
@@ -595,8 +595,9 @@ export function useUnifiedInput(options: UseUnifiedInputOptions): UseUnifiedInpu
             max_formatted: `${Math.round(maxS / 60)} min`,
           },
           cost_estimate: {
-            min_credits: count,
-            max_credits: count,
+            // 1 credit per 1-10 screenshots (backend src/credits.py).
+            min_credits: Math.ceil(count / 10),
+            max_credits: Math.ceil(count / 10),
             min_dollars: parseFloat((count * 0.03).toFixed(2)),
             max_dollars: parseFloat((count * 0.05).toFixed(2)),
           },
