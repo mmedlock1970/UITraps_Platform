@@ -233,8 +233,12 @@ class UITrapsAnalyzer:
 
         self.client = Anthropic(api_key=self.api_key, max_retries=3)
         self.use_caching = use_caching
-        self.model = "claude-sonnet-5-5"                    # Pass 1 default: full visual analysis
-        self.opus_model = "claude-opus-5-5"                 # Pass 1 (Opus option): highest capability
+        # Analyses run on Opus (Steve, 2026-12-14: Opus for analyses, Sonnet for questions).
+        # ANALYSIS_MODEL overrides it on the server (e.g. claude-sonnet-5-5 to cut costs).
+        self.model = os.environ.get("ANALYSIS_MODEL", "claude-opus-5-5")   # full visual analysis
+        self.opus_model = "claude-opus-5-5"
+        self.sonnet_model = "claude-sonnet-5-5"
+        self.helper_model = "claude-sonnet-5-5"              # screen finder + duplicate merge (simple jobs)
         self.enrich_model = "claude-haiku-4-5-20251001"    # Pass 2: text enrichment only
 
     def analyze_design(
@@ -473,7 +477,7 @@ class UITrapsAnalyzer:
         # Step 6: Calculate metadata
         duration = time.time() - start_time
         # Report the model actually used for pass 1 (pass1_model="haiku" routes to enrich_model).
-        _effective_model = {"opus": getattr(self, "opus_model", self.model), "sonnet": self.model, "haiku": self.enrich_model}.get(pass1_model or "", self.model)
+        _effective_model = {"opus": getattr(self, "opus_model", self.model), "sonnet": getattr(self, "sonnet_model", self.model), "haiku": self.enrich_model}.get(pass1_model or "", self.model)
         metadata = {
             "model": _effective_model,
             "duration_seconds": round(duration, 2),
@@ -1011,7 +1015,7 @@ class UITrapsAnalyzer:
         parse+normalize machinery for its adjudication pass: the system prompt carries
         the sliced packs (core + flagged chunks) and the extra blocks carry the Pass-1
         candidate list."""
-        _model_map = {"opus": getattr(self, "opus_model", self.model), "sonnet": self.model, "haiku": self.enrich_model}
+        _model_map = {"opus": getattr(self, "opus_model", self.model), "sonnet": getattr(self, "sonnet_model", self.model), "haiku": self.enrich_model}
         effective_model = _model_map.get(pass1_model or "", self.model)
         # Multi-screen (flow) analysis sends N screens in ONE call; count them for the output
         # ceiling and for build_system_prompt's multi-screen note (screen_index reinforcement).
@@ -1270,7 +1274,7 @@ class UITrapsAnalyzer:
         else:
             image_data = self._load_image(design_file)
 
-        _model_map = {"opus": getattr(self, "opus_model", self.model), "sonnet": self.model, "haiku": self.enrich_model}
+        _model_map = {"opus": getattr(self, "opus_model", self.model), "sonnet": getattr(self, "sonnet_model", self.model), "haiku": self.enrich_model}
         effective_model = _model_map.get(pass1_model or "", self.model)
 
         # ── Pass 1: detection (candidate list, no tool) ─────────────────────────

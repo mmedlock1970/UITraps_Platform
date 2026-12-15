@@ -110,7 +110,7 @@ def find_screens(analyzer, image_path: str) -> Tuple[List[Dict[str, Any]], Optio
         from analyzer import _usage_from_response
     try:
         img = analyzer._load_image(image_path)
-        model = analyzer.model
+        model = getattr(analyzer, "helper_model", analyzer.model)
         resp = analyzer._create_message(
             model=model,
             max_tokens=4000,
@@ -282,7 +282,7 @@ def find_duplicates(analyzer, items: List[dict]) -> Tuple[List[List[int]], Optio
     except ImportError:  # pragma: no cover
         from analyzer import _usage_from_response
     try:
-        model = analyzer.model
+        model = getattr(analyzer, "helper_model", analyzer.model)
         resp = analyzer._create_message(
             model=model,
             max_tokens=4000,
