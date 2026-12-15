@@ -5,6 +5,7 @@ Port of: Traps Chat/backend-api/src/services/ai.js
 Uses Anthropic Claude to generate responses grounded in retrieved context.
 """
 
+import os
 import re
 import logging
 from anthropic import Anthropic
@@ -17,6 +18,13 @@ def _rejects_sampling_params(model: str) -> bool:
     Sonnet 5/5.5, Opus 4.7/4.8, and Fable 5. (Haiku still accepts sampling params.)"""
     m = (model or "").lower()
     return any(tag in m for tag in ("opus-5", "opus-4-8", "opus-4-7", "sonnet-5", "fable-5"))
+
+
+def _cache_control() -> dict:
+    """Cache marker for the chat system prompt: 1-hour TTL unless CHAT_CACHE_TTL=5m."""
+    if os.environ.get("CHAT_CACHE_TTL", "1h").strip().lower() in ("5m", "5min", "default"):
+        return {"type": "ephemeral"}
+    return {"type": "ephemeral", "ttl": "1h"}
 
 
 class ChatAIService:
@@ -73,10 +81,12 @@ class ChatAIService:
         create_kwargs = {
             "model": self._model,
             "max_tokens": self._max_tokens,
-            # Cache the large, stable KB system prefix so it isn't re-processed (and re-billed) on
-            # every message. The prefix is identical across users, so the cache stays warm whenever
-            # anyone is chatting; the default 5-minute TTL is enough for an active conversation.
-            "system": [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
+            # Cache the large, stable KB system prefix (~132k tokens) so it isn't re-processed (and
+            # re-billed) on every message. The prefix is identical across users, so one cached copy
+            # serves everyone. 1-hour TTL (Steve, 2026-12-14): a 5-minute entry expired whenever a
+            # customer paused, re-writing the KB (~$0.66 on Opus) per question; 1 hour costs 2x to
+            # write once, then every question that hour reads it cheaply. CHAT_CACHE_TTL=5m reverts.
+            "system": [{"type": "text", "text": system_prompt, "cache_control": _cache_control()}],
             "messages": messages,
         }
         if self._temperature is not None and not _rejects_sampling_params(self._model):
