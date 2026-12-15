@@ -42,20 +42,20 @@ def test_figma_frames():
     assert c.screens_for_figma_frames(frames) == 4
 
 
-def test_credits_round_up_per_20_screens():
-    # 1 credit per 1–20 screens (Steve, 2026-12-14): a full upload of 20 related image files = 1 credit.
-    assert [c.credits_for_screens(n) for n in (1, 10, 20, 21, 40, 41)] == [1, 1, 1, 2, 2, 3]
+def test_credits_round_up_per_10_screens():
+    # 1 credit per 1–10 screens found in a PDF or Figma frame (Steve, 2026-12-14).
+    assert [c.credits_for_screens(n) for n in (1, 10, 11, 20, 21, 45)] == [1, 1, 2, 2, 3, 5]
 
 
-def test_chat_1_credit_per_1_to_20_turns_no_free_turns():
-    due = [c.chat_turn_credit(n) for n in range(1, 62)]
-    assert due[0] == 1 and sum(due[:20]) == 1         # turns 1-20: one credit, at turn 1
-    assert due[20] == 1 and sum(due[20:40]) == 1      # turns 21-40: one credit, at turn 21
-    assert due[40] == 1 and sum(due[40:60]) == 1      # turns 41-60: one credit, at turn 41
+def test_chat_1_credit_per_1_to_10_turns_no_free_turns():
+    due = [c.chat_turn_credit(n) for n in range(1, 32)]
+    assert due[0] == 1 and sum(due[:10]) == 1         # turns 1-10: one credit, at turn 1
+    assert due[10] == 1 and sum(due[10:20]) == 1      # turns 11-20: one credit, at turn 11
+    assert due[20] == 1 and sum(due[20:30]) == 1      # turns 21-30: one credit, at turn 21
 
 
-def test_image_files_1_credit_per_1_to_20_files_whatever_they_show():
-    assert [c.credits_for_image_files(n) for n in (0, 1, 20, 21, 40)] == [1, 1, 1, 2, 2]
+def test_screenshots_1_credit_per_1_to_10_files_whatever_they_show():
+    assert [c.credits_for_image_files(n) for n in (0, 1, 10, 11, 20)] == [1, 1, 1, 2, 2]
     assert c.is_image_upload("flow.PNG") and c.is_image_upload("x", "image/jpeg")
     assert not c.is_image_upload("deck.pdf", "application/pdf") and not c.is_image_upload("clip.mp4", "video/mp4")
     assert c.count_user_turns([{"role": "user"}, {"role": "assistant"}, {"role": "user"}]) == 2

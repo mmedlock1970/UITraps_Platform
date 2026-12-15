@@ -10,8 +10,9 @@ Authentication: Authorization: Bearer <credential> header, validated by the midd
   Fails closed: nothing else is accepted in production.
 
 Billing: subscribers draw from the SAME balance as the website analyzer (monthly allowance,
-  then purchased extras). One credit = an analysis of up to 20 screenshots, or of one Figma
-  frame or PDF showing up to 20 screens (screens found, see src/screen_groups.py); or 20 questions. Charged only after the analysis
+  then purchased extras). One credit = an analysis of up to 10 screenshots, or of one Figma
+  frame or PDF showing up to 10 screens (screens found, see src/screen_groups.py); or 10 questions.
+  Bigger uploads are allowed and cost more credits. Charged only after the analysis
   succeeds; every result reports screens_found, credits_used and credits_remaining. See src/billing.py.
   Plain API keys keep their per-key pool (1 per image/frame/page) in usage_service.py.
 
@@ -60,9 +61,9 @@ mcp = FastMCP(
         "framework. Always provide 'users' (who uses the interface) and 'tasks' (what "
         "they are trying to accomplish) for the most accurate analysis. All analysis "
         "runs on UITraps servers — no design files are stored. One credit from your UI Traps "
-        "balance = an analysis of up to 20 screenshots, or of one Figma frame or PDF showing up "
-        "to 20 screens; charged only when it succeeds. "
-        "Use ask_about_traps for questions about the framework: 1 credit per 1-20 questions a day."
+        "balance = an analysis of up to 10 screenshots, or of one Figma frame or PDF showing up "
+        "to 10 screens; bigger analyses cost more credits. Charged only when it succeeds. "
+        "Use ask_about_traps for questions about the framework: 1 credit per 1-10 questions a day."
     ),
 )
 
@@ -211,7 +212,7 @@ def analyze_screenshots(
     """
     Analyze up to 20 screenshots (e.g. the screens of a flow, in order) for usability traps.
 
-    Costs 1 credit for up to 20 screenshots, however many screens they show, from a subscriber's balance (API keys: 1 credit per image). An image that shows several screens (a flow diagram, a board of mockups) has every screen analyzed. Provide base64-encoded PNG or JPEG screenshots.
+    Costs 1 credit per 1–10 screenshots (11–20 = 2 credits), however many screens they show, from a subscriber's balance (API keys: 1 credit per image). An image that shows several screens (a flow diagram, a board of mockups) has every screen analyzed. Provide base64-encoded PNG or JPEG screenshots.
     Data-URI format ("data:image/png;base64,...") is also accepted.
 
     Args:
@@ -260,7 +261,7 @@ def analyze_screenshots(
             "statistics": result.get("statistics", {}),
             "frame_count": result.get("frame_count", count),
             "screens_found": _screens_found(result, screens),
-            **_commit(count, due=credits_for_image_files(count)),   # 1 credit per 1-20 image files
+            **_commit(count, due=credits_for_image_files(count)),   # 1 credit per 1-10 screenshots
         }
 
     except Exception as e:
@@ -289,7 +290,7 @@ def analyze_figma(
 
     The link must point to a single frame (in Figma: right-click the frame → Copy/Paste as →
     Copy link to selection). The frame may show one screen or several (a flow, a board of
-    mockups); every screen in it is analyzed. Costs 1 credit per 1–20 screens found, from a
+    mockups); every screen in it is analyzed. Costs 1 credit per 1–10 screens found, from a
     subscriber's balance (API keys: 1 credit). Requires FIGMA_TOKEN on the UITraps server.
 
     Args:
@@ -359,7 +360,7 @@ def analyze_pdf(
     """
     Analyze a PDF document for usability traps.
 
-    Converts each PDF page to an image and analyzes the pages together. Costs 1 credit per 1–20 screens found, from a subscriber's balance (API keys: 1 credit per page).
+    Converts each PDF page to an image and analyzes the pages together. Costs 1 credit per 1–10 screens found, from a subscriber's balance (API keys: 1 credit per page).
     Works well for forms, reports, presentations, and document-based interfaces.
 
     Args:
@@ -443,7 +444,7 @@ def analyze_video(
     Analyze a screen recording for UI usability traps.
 
     Extracts key frames from the video where the UI changes and analyzes each.
-    Costs 1 credit per 1–20 frames from a subscriber's balance (API keys: 1 credit per extracted frame). Requires FFmpeg on the server.
+    Costs 1 credit per 1–10 frames from a subscriber's balance (API keys: 1 credit per extracted frame). Requires FFmpeg on the server.
 
     Args:
         video_base64: Base64-encoded video file (MP4, MOV, or WebM).
@@ -511,8 +512,8 @@ def analyze_video(
 # and returns only the answer text — never knowledge-base text, rules or prompts. The assistant's
 # system prompt forbids reproducing the knowledge base (CRITICAL RULE 8 in chat/system_prompt.py).
 #
-# Billed like the website chat, counted per caller per day (UTC): 1 credit per 1-20 questions,
-# charged at questions 1, 21, 41, ... of the day (src/credits.py). No free questions.
+# Billed like the website chat, counted per caller per day (UTC): 1 credit per 1-10 questions,
+# charged at questions 1, 11, 21, ... of the day (src/credits.py). No free questions.
 # A daily cap (MCP_QA_DAILY_CAP, default 100) stops bulk extraction by many small questions.
 
 _QA_AUDIT_TYPE = "mcp_question"
@@ -569,7 +570,7 @@ def ask_about_traps(question: str, conversation_history: "list[dict] | None" = N
     traps apart, which traps to watch for in a design, or how to fix a finding from a report.
 
     Answers come from UI Traps' own assistant, running on UI Traps servers. Each day, 1 credit
-    covers 1-20 questions (charged at your 1st, 21st, 41st... question of the day), from the
+    covers 1-10 questions (charged at your 1st, 11th, 21st... question of the day), from the
     same balance as your analyses. Ask about specific traps or situations — the assistant explains the
     framework in its own words and will not reproduce the knowledge base.
 

@@ -1,6 +1,6 @@
 """
 Connector question tool (ask_about_traps): answers on our server, returns only the answer,
-billed like chat but counted per caller per day (1 credit per 1-20 questions, no free questions), with a
+billed like chat but counted per caller per day (1 credit per 1-10 questions, no free questions), with a
 daily cap, and never charged when the answer fails.
 """
 from datetime import datetime, timezone
@@ -55,16 +55,16 @@ def _balance_used(engine):
         return s.exec(select(UserSubscription).where(UserSubscription.user_id == "500")).one().monthly_used
 
 
-def test_one_credit_per_one_to_twenty_questions_a_day(engine, monkeypatch):
+def test_one_credit_per_one_to_ten_questions_a_day(engine, monkeypatch):
     monkeypatch.setattr(mcp_server, "_qa_chat_service", _Chat())
-    results = [_ask() for _ in range(22)]
+    results = [_ask() for _ in range(12)]
     assert all("error" not in r for r in results)
     assert results[0]["credits_used"] == 1           # question 1 opens the first block
-    assert [r["credits_used"] for r in results[1:20]] == [0] * 19
-    assert results[20]["credits_used"] == 1          # question 21 opens the next block
-    assert results[21]["credits_used"] == 0          # question 22 is covered by it
-    assert results[21]["questions_today"] == 22
-    assert results[21]["credits_remaining"] == 3
+    assert [r["credits_used"] for r in results[1:10]] == [0] * 9
+    assert results[10]["credits_used"] == 1          # question 11 opens the next block
+    assert results[11]["credits_used"] == 0          # question 12 is covered by it
+    assert results[11]["questions_today"] == 12
+    assert results[11]["credits_remaining"] == 3
     assert _balance_used(engine) == 2
 
 
@@ -77,14 +77,14 @@ def test_returns_only_the_answer(engine, monkeypatch):
 
 def test_failed_answer_is_not_counted_or_charged(engine, monkeypatch):
     monkeypatch.setattr(mcp_server, "_qa_chat_service", _Chat())
-    for _ in range(20):
+    for _ in range(10):
         _ask()
     monkeypatch.setattr(mcp_server, "_qa_chat_service", _Chat(fail=True))
-    r = _ask()                                        # question 21 would open a new block
+    r = _ask()                                        # question 11 would open a new block
     assert "error" in r and "not charged" in r["error"]
     assert _balance_used(engine) == 1                 # only question 1's credit
     monkeypatch.setattr(mcp_server, "_qa_chat_service", _Chat())
-    assert _ask()["questions_today"] == 21            # the failed one did not count
+    assert _ask()["questions_today"] == 11            # the failed one did not count
 
 
 def test_daily_cap(engine, monkeypatch):
@@ -101,7 +101,7 @@ def test_daily_cap(engine, monkeypatch):
 def test_out_of_credits_turned_away_before_asking(engine, monkeypatch):
     chat = _Chat()
     monkeypatch.setattr(mcp_server, "_qa_chat_service", chat)
-    for _ in range(20):
+    for _ in range(10):
         _ask()
     with Session(engine) as s:
         sub = s.exec(select(UserSubscription)).one()
@@ -110,7 +110,7 @@ def test_out_of_credits_turned_away_before_asking(engine, monkeypatch):
         s.commit()
     r = _ask()
     assert "out of credits" in r["error"]
-    assert len(chat.calls) == 20
+    assert len(chat.calls) == 10
 
 
 def test_history_is_cleaned_and_trimmed(engine, monkeypatch):

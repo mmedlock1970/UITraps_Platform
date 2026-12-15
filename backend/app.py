@@ -338,7 +338,7 @@ def _require_subscriber_balance(session: Session, user_id: str, endpoint: str, k
 
 
 def _chat_credits_due(user_id: Optional[str], history) -> int:
-    """Chat: 1 credit per 1-20 turns, charged at turns 1, 21, 41, ... Turns away a subscriber
+    """Chat: 1 credit per 1-10 turns, charged at turns 1, 11, 21, ... Turns away a subscriber
     who owes a credit and has none (402). Returns the credits to charge after the reply succeeds
     (0 for turns already covered, non-subscribers, dev mode and smoke-test accounts)."""
     if not user_id or _dev_mode_enabled():
@@ -1535,7 +1535,7 @@ async def estimate_figma(
             "cost_estimate": {
                 "credits": est_credits,
                 "description": (f"About {est_credits} credit{'s' if est_credits != 1 else ''} "
-                                f"(1 credit per 1–20 screens found in the frame)")
+                                f"(1 credit per 1–10 screens found in the frame)")
             },
             "figma_available": True
         }
@@ -2671,7 +2671,7 @@ async def unified_ask(
                 detail="PDF analysis is not available on this server. Please upload PNG, JPG, or WEBP images instead.",
             )
 
-    # Charge credits (src/credits.py): analyses by the screens found (1 per 1–20), chat
+    # Charge credits (src/credits.py): analyses by the screens found (1 per 1–10), chat
     # from its 11th turn. Skipped in dev mode and for smoke-test user IDs (SMOKE_TEST_USER_IDS).
     _dev_mode = os.environ.get("DEV_MODE", "false").lower() in ("true", "1", "yes")
     _smoke_users = {u.strip() for u in os.environ.get("SMOKE_TEST_USER_IDS", "").split(",") if u.strip()}
@@ -2689,7 +2689,7 @@ async def unified_ask(
             else:
                 if files and not figma_url and all(
                         credits.is_image_upload(f.filename or "", f.content_type or "") for f in files):
-                    # Image files: 1 credit per 1-20 files, however many screens they show (Steve 2026-12-14).
+                    # Screenshots: 1 credit per 1-10 files, however many screens they show (Steve 2026-12-14).
                     _credits_due = credits.credits_for_image_files(len(files))
                     if _billing_state is not None:
                         _billing_state["per_file"] = True
@@ -3318,7 +3318,7 @@ async def report_chat(request: ReportChatRequest):
 
     Accepts the report markdown + prior conversation + a new user message.
     Returns a grounded response without re-running analysis.
-    Credits: 1 credit per 1-20 turns, from the first turn (src/credits.py).
+    Credits: 1 credit per 1-10 turns, from the first turn (src/credits.py).
     """
     # The literal "dev-mode" key used to bypass this check even in production. Now only a server
     # running with DEV_MODE=true skips it; everyone else needs a valid key or WordPress login token.
@@ -3334,7 +3334,7 @@ async def report_chat(request: ReportChatRequest):
     if len(request.message) > 2000:
         raise HTTPException(status_code=400, detail="Message too long (max 2000 characters)")
 
-    # Chat: 1 credit per 1-20 turns about a report, charged at turns 1, 21, 41, ...
+    # Chat: 1 credit per 1-10 turns about a report, charged at turns 1, 11, 21, ...
     _chat_user = _subscriber_for_key(request.api_key)
     _due = _chat_credits_due(_chat_user, request.conversation)
 

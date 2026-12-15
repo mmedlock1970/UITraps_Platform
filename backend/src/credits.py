@@ -1,16 +1,12 @@
 """
 How many credits an analysis or chat costs.
 
-  Analyses: 1 credit per 1–20 SCREENS found in what the customer submitted (1 PDF, 1 Figma frame,
-  or up to 20 related image files — each may show one screen or several). 1–20 screens = 1 credit,
-  21–40 = 2, and so on. Changed from 1 per 10 on 2026-12-14 (Steve): a full upload of 20 image
-  files is at least 20 screens and should cost 1 credit.
-  Uploaded image files: 1 credit per 1–20 FILES, however many screens they show (Steve,
-  2026-12-14: "One credit = an analysis of up to 20 image files" — simplest for customers).
-  Chats and connector questions: 1 credit per 1–20 questions, from the first (no free turns).
-
-  Customer summary — one credit = one analysis of up to 20 screenshots, or of one Figma frame or
-  PDF showing up to 20 screens; or 20 questions.
+  Customer rule (Steve, 2026-12-14, cut from 20 to 10 to reduce costs) — one credit =
+    - an analysis of up to 10 screenshots (uploads of up to 20 are allowed; 11-20 = 2 credits), or
+    - an analysis of one PDF or one Figma frame showing up to 10 screens (more screens, more
+      credits: 1 per 1-10 screens found), or
+    - 10 questions (chat or connector), from the first — no free turns.
+  Screenshots are billed per FILE, however many screens each shows.
 
 Screens are found by the analyzer (src/screen_groups.py); the bill settles to that count. Before an
 analysis runs, a provisional count comes from SIZE, read from the file with no AI involved, always
@@ -26,12 +22,12 @@ import io
 import math
 from typing import Iterable, Optional
 
-SCREENS_PER_CREDIT = 20   # Steve 2026-12-14: up to 20 related image files = at least 20 screens = 1 credit
+SCREENS_PER_CREDIT = 10   # Steve 2026-12-14: 1 credit per 1-10 screens found in a PDF or Figma frame
 PIXELS_PER_SCREEN_1X = 4_000_000          # Figma frames, PDF pages
 PIXELS_PER_SCREEN_UPLOAD = 16_000_000     # uploaded images, assumed 2x
 FREE_CHAT_TURNS = 0   # no free turns (Steve, 2026-12-14); kept for anything importing it
-CHAT_TURNS_PER_CREDIT = 20   # Steve 2026-12-14: 20 questions = 1 credit (was 10)
-IMAGE_FILES_PER_CREDIT = 20  # Steve 2026-12-14: up to 20 image files = 1 credit
+CHAT_TURNS_PER_CREDIT = 10   # Steve 2026-12-14: 10 questions = 1 credit
+IMAGE_FILES_PER_CREDIT = 10  # Steve 2026-12-14: up to 10 screenshots = 1 credit
 
 
 def screens_for_size(width: float, height: float, pixels_per_screen: int = PIXELS_PER_SCREEN_1X) -> int:
@@ -99,12 +95,12 @@ def screens_for_figma_frames(frames: Iterable[dict]) -> int:
 
 
 def credits_for_screens(screens: int) -> int:
-    """1 credit per 1–20 screens, rounded up; at least 1."""
+    """1 credit per 1–10 screens, rounded up; at least 1."""
     return max(1, math.ceil(max(1, int(screens)) / SCREENS_PER_CREDIT))
 
 
 def credits_for_image_files(files: int) -> int:
-    """Uploaded images: 1 credit per 1-20 files, however many screens they show. Min 1."""
+    """Uploaded screenshots: 1 credit per 1-10 files, however many screens they show. Min 1."""
     try:
         n = int(files)
     except (TypeError, ValueError):
@@ -121,8 +117,8 @@ def is_image_upload(filename: str, content_type: str = "") -> bool:
 
 
 def chat_turn_credit(turn_number: int) -> int:
-    """Credits due for this chat turn (1-based). Turn 1 opens the first block of 20 (covering
-    turns 1-20), turn 21 the next, and so on. Charged once per block, when it opens."""
+    """Credits due for this chat turn (1-based). Turn 1 opens the first block of 10 (covering
+    turns 1-10), turn 11 the next, and so on. Charged once per block, when it opens."""
     if turn_number <= FREE_CHAT_TURNS:
         return 0
     return 1 if (turn_number - FREE_CHAT_TURNS - 1) % CHAT_TURNS_PER_CREDIT == 0 else 0
