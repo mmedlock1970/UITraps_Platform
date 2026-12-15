@@ -830,7 +830,7 @@ export const App: React.FC = () => {
                   </div>
                 </div>
               )}
-              <AnalyzerForm key={formKey} initialValues={prefillValues} onSubmit={handleFormSubmit} disabled={isFormAnalyzing} monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} />
+              <AnalyzerForm key={formKey} initialValues={prefillValues} onSubmit={handleFormSubmit} disabled={isFormAnalyzing} monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} apiEndpoint={apiEndpoint} />
             </div>
           </>
         </div>

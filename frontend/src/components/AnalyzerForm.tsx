@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { ContentType, KbVersion, Profile, UserContext } from '../api/types';
 import { FormSnapshot } from '../services/analysisHistory';
+import { getFigmaEstimate, getPdfEstimate } from '../api/client';
 import styles from './AnalyzerForm.module.css';
 
 export interface FormSubmitPayload {
@@ -17,6 +18,8 @@ interface AnalyzerFormProps {
   monthlyLeft?: number | null;
   purchasedLeft?: number | null;
   purchaseUrl?: string;
+  // Server address, for the credit estimate next to Run (PDF pages / Figma frame size).
+  apiEndpoint?: string;
 }
 
 function platformToContentType(platform: string, productDomain: string): ContentType {
@@ -164,7 +167,7 @@ function parseTaskText(text: string): Array<{ name: string; description: string 
              .map(description => ({ name: '', description }));
 }
 
-export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled = false, initialValues, monthlyLeft, purchasedLeft, purchaseUrl }) => {
+export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled = false, initialValues, monthlyLeft, purchasedLeft, purchaseUrl, apiEndpoint }) => {
   const iv = initialValues;
 
   // Card 1 — Interface
@@ -219,6 +222,45 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
   const [lockedInputType, setLockedInputType] = useState<'screenshot' | 'video' | 'flow_diagram' | null>(iv?.lockedInputType ?? null);
   const [autoDetectedType, setAutoDetectedType] = useState<'flow_diagram' | null>(null);
   const inputType = lockedInputType ?? autoDetectedType ?? inferFileType(files, figmaLink);
+
+  // ── Credits this analysis will use, shown next to Run (no surprises, no extra click) ──
+  // 1 credit per 1-10 screenshots; a PDF or Figma frame: 1 credit per 1-10 screens found
+  // (estimated before the run from its pages / size).
+  const [creditEstimate, setCreditEstimate] = useState<{ credits: number; about: boolean } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const pdf = files.find(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+    const images = files.filter(f => f.type.startsWith('image/'));
+    const link = figmaLink.trim();
+    if (pdf) {
+      setCreditEstimate(null);
+      if (apiEndpoint) {
+        getPdfEstimate({ apiEndpoint, file: pdf })
+          .then(r => { if (!cancelled) setCreditEstimate({ credits: r.cost_estimate.credits, about: true }); })
+          .catch(() => { /* leave the general rule showing */ });
+      }
+    } else if (images.length > 0) {
+      setCreditEstimate({ credits: Math.ceil(images.length / 10), about: false });
+    } else if (link && /node-id=/.test(link) && apiEndpoint) {
+      setCreditEstimate(null);
+      const t = setTimeout(() => {
+        getFigmaEstimate({ apiEndpoint, figmaUrl: link })
+          .then(r => { if (!cancelled) setCreditEstimate({ credits: r.cost_estimate.credits, about: true }); })
+          .catch(() => { /* leave the general rule showing */ });
+      }, 600);
+      return () => { cancelled = true; clearTimeout(t); };
+    } else {
+      setCreditEstimate(null);
+    }
+    return () => { cancelled = true; };
+  }, [files, figmaLink, apiEndpoint]);
+  const hasDesign = files.length > 0 || /node-id=/.test(figmaLink);
+  const creditsLeft = monthlyLeft != null && purchasedLeft != null ? monthlyLeft + purchasedLeft : null;
+  const creditLine = !hasDesign ? null
+    : creditEstimate
+      ? `This analysis will use ${creditEstimate.about ? 'about ' : ''}${creditEstimate.credits} credit${creditEstimate.credits === 1 ? '' : 's'}`
+        + (creditsLeft != null ? ` (you have ${creditsLeft} left).` : '.')
+      : 'This analysis uses 1 credit per 10 screens.';
 
   const toggleTenet = useCallback((tenet: string) => {
     setSelectedTenets(prev =>
@@ -892,6 +934,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
         <div className={styles.submitText}>
           <h3>Ready to analyze.</h3>
           <p>Analysis times will vary from one to several minutes depending on the number of screens and tasks.</p>
+          {creditLine && <p className={styles.creditLine}>{creditLine}</p>}
         </div>
         <button type="submit" className={styles.btnSubmit} disabled={disabled}>
           Run Analysis

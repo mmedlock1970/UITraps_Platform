@@ -656,6 +656,12 @@
   margin: 0;
 }
 
+.submitText p.creditLine {
+  margin-top: 6px;
+  color: rgba(255, 255, 255, 0.85);
+  font-weight: 600;
+}
+
 .btnSubmit {
   background: #ffffff;
   color: #111111;

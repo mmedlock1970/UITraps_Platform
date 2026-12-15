@@ -2034,9 +2034,13 @@ async def estimate_pdf(
                 "max_seconds": time_max,
                 "description": f"{time_min // 60}-{time_max // 60} minutes"
             },
+            # Billing settles to the screens found (1 credit per 1-10); one screen per page is the
+            # estimate shown before the run.
             "cost_estimate": {
-                "credits": pages_to_analyze,
-                "description": f"{pages_to_analyze} credits (1 per page)"
+                "credits": credits.credits_for_screens(pages_to_analyze),
+                "description": (f"About {credits.credits_for_screens(pages_to_analyze)} credit"
+                                f"{'s' if credits.credits_for_screens(pages_to_analyze) != 1 else ''} "
+                                f"(1 credit per 1–10 screens found)")
             },
             "pymupdf_available": True
         }
