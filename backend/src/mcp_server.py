@@ -10,7 +10,7 @@ Authentication: Authorization: Bearer <credential> header, validated by the midd
   Fails closed: nothing else is accepted in production.
 
 Billing: subscribers draw from the SAME balance as the website analyzer (monthly allowance,
-  then purchased extras). One credit = an analysis of up to 20 image files, or of one Figma
+  then purchased extras). One credit = an analysis of up to 20 screenshots, or of one Figma
   frame or PDF showing up to 20 screens (screens found, see src/screen_groups.py); or 20 questions. Charged only after the analysis
   succeeds; every result reports screens_found, credits_used and credits_remaining. See src/billing.py.
   Plain API keys keep their per-key pool (1 per image/frame/page) in usage_service.py.
@@ -60,7 +60,7 @@ mcp = FastMCP(
         "framework. Always provide 'users' (who uses the interface) and 'tasks' (what "
         "they are trying to accomplish) for the most accurate analysis. All analysis "
         "runs on UITraps servers — no design files are stored. One credit from your UI Traps "
-        "balance = an analysis of up to 20 image files, or of one Figma frame or PDF showing up "
+        "balance = an analysis of up to 20 screenshots, or of one Figma frame or PDF showing up "
         "to 20 screens; charged only when it succeeds. "
         "Use ask_about_traps for questions about the framework: 1 credit per 1-20 questions a day."
     ),
@@ -209,9 +209,9 @@ def analyze_screenshots(
     content_type: str = "website",
 ) -> dict:
     """
-    Analyze up to 20 related image files (e.g. the screens of a flow, in order) for usability traps.
+    Analyze up to 20 screenshots (e.g. the screens of a flow, in order) for usability traps.
 
-    Costs 1 credit for up to 20 image files, however many screens they show, from a subscriber's balance (API keys: 1 credit per image). An image that shows several screens (a flow diagram, a board of mockups) has every screen analyzed. Provide base64-encoded PNG or JPEG screenshots.
+    Costs 1 credit for up to 20 screenshots, however many screens they show, from a subscriber's balance (API keys: 1 credit per image). An image that shows several screens (a flow diagram, a board of mockups) has every screen analyzed. Provide base64-encoded PNG or JPEG screenshots.
     Data-URI format ("data:image/png;base64,...") is also accepted.
 
     Args:
@@ -231,7 +231,7 @@ def analyze_screenshots(
     count = len(images_base64)
     from .analyzer import MAX_FLOW_SCREENS
     if not 1 <= count <= MAX_FLOW_SCREENS:
-        return {"error": f"Provide 1 to {MAX_FLOW_SCREENS} related image files."}
+        return {"error": f"Provide 1 to {MAX_FLOW_SCREENS} screenshots."}
 
     tmp_paths = []
     try:

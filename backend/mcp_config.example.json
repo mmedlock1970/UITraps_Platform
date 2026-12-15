@@ -60,7 +60,7 @@
   },
 
   "available_tools": {
-    "analyze_screenshots": "Analyze up to 20 related image files. 1 credit.",
+    "analyze_screenshots": "Analyze up to 20 screenshots. 1 credit.",
     "analyze_figma": "Analyze one Figma frame by link. 1 credit per 1–20 screens found.",
     "analyze_pdf": "Analyze one PDF (up to 20 pages). 1 credit per 1–20 screens found.",
     "analyze_video": "Analyze a screen recording. 1 credit per 1–20 frames.",

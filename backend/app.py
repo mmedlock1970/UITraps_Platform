@@ -2512,10 +2512,10 @@ def _check_artifact_rule(files, figma_url: Optional[str]) -> None:
         raise HTTPException(status_code=400, detail="Please upload one PDF at a time.")
     if pdfs and len(files) > 1:
         raise HTTPException(status_code=400, detail=(
-            f"Upload either one PDF or up to {MAX_FLOW_SCREENS} related image files, not both."))
+            f"Upload either one PDF or up to {MAX_FLOW_SCREENS} screenshots, not both."))
     if len(files) > MAX_FLOW_SCREENS:
         raise HTTPException(status_code=400, detail=(
-            f"One analysis takes up to {MAX_FLOW_SCREENS} related image files. You uploaded {len(files)}."))
+            f"One analysis takes up to {MAX_FLOW_SCREENS} screenshots. You uploaded {len(files)}."))
 
 
 def _screens_in_site_result(result, fallback: int) -> int:

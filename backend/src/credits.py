@@ -9,7 +9,7 @@ How many credits an analysis or chat costs.
   2026-12-14: "One credit = an analysis of up to 20 image files" — simplest for customers).
   Chats and connector questions: 1 credit per 1–20 questions, from the first (no free turns).
 
-  Customer summary — one credit = one analysis of up to 20 image files, or of one Figma frame or
+  Customer summary — one credit = one analysis of up to 20 screenshots, or of one Figma frame or
   PDF showing up to 20 screens; or 20 questions.
 
 Screens are found by the analyzer (src/screen_groups.py); the bill settles to that count. Before an

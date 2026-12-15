@@ -33,7 +33,7 @@ def test_allowed(files, figma):
     ([_f("a.pdf", PDF), _f("b.pdf", PDF)], None, "one PDF at a time"),
     ([_f("a.pdf", PDF), _f("b.png", PNG)], None, "not both"),
     ([_f("a.png", PNG)], "https://www.figma.com/design/abc/x?node-id=1-2", "not both"),
-    ([_f(f"{i}.png", PNG) for i in range(MAX_FLOW_SCREENS + 1)], None, f"up to {MAX_FLOW_SCREENS} related image files"),
+    ([_f(f"{i}.png", PNG) for i in range(MAX_FLOW_SCREENS + 1)], None, f"up to {MAX_FLOW_SCREENS} screenshots"),
 ])
 def test_refused_with_a_clear_reason(files, figma, words):
     with pytest.raises(HTTPException) as e:
