@@ -337,14 +337,14 @@ def test_chat_credits_due_turns_away_when_owed_and_empty(monkeypatch):
     monkeypatch.setattr(billing, "is_exempt", lambda uid: False)
     monkeypatch.setattr(app_module, "Session", _NoDbSession)
     monkeypatch.setattr(billing, "precheck", lambda s, uid, n: (False, 0, "You're out of credits"))
-    asked = {"n": 9}
-    monkeypatch.setattr(app_module, "_website_questions_today", lambda uid: asked["n"])
+    tally = {"v": (9, 1)}
+    monkeypatch.setattr(app_module, "_website_question_tally", lambda uid: tally["v"])
     assert app_module._chat_credits_due("106", []) == 0                  # 10th question: covered
-    asked["n"] = 10
+    tally["v"] = (10, 1)
     with pytest.raises(HTTPException) as ei:
         app_module._chat_credits_due("106", [{"role": "user", "content": "q"}])   # 11th: 1 credit
     assert ei.value.status_code == 402
-    asked["n"] = 0
+    tally["v"] = (0, 0)
     with pytest.raises(HTTPException):
         app_module._chat_credits_due("106", [])                          # 1st of the day: 1 credit
     assert app_module._chat_credits_due(None, []) == 0                   # not a subscriber
@@ -354,11 +354,21 @@ def test_question_count_ignores_trimmed_browser_history(monkeypatch):
     """The browser sends only the last 10 messages; the 11th question must still be charged."""
     monkeypatch.setenv("DEV_MODE", "false")
     monkeypatch.setattr(billing, "is_exempt", lambda uid: False)
-    monkeypatch.setattr(app_module, "_website_questions_today", lambda uid: 10)
+    monkeypatch.setattr(app_module, "_website_question_tally", lambda uid: (10, 1))
     monkeypatch.setattr(app_module, "Session", _NoDbSession)
     monkeypatch.setattr(billing, "precheck", lambda s, uid, n: (True, 3, "ok"))
     trimmed = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}] * 5
     assert app_module._chat_credits_due("106", trimmed) == 1
+
+
+def test_question_charge_self_corrects_after_a_slip(monkeypatch):
+    """Two questions at once can both look like the 10th; the next one settles the missed credit,
+    and two questions that both looked like the 1st don't cost 2 credits for the next 8."""
+    monkeypatch.setattr(app_module, "_website_question_tally", lambda uid: (11, 1))
+    assert app_module._question_credits_due("106") == 1        # 12th question, block 2 unpaid
+    monkeypatch.setattr(app_module, "_website_question_tally", lambda uid: (2, 2))
+    assert app_module._question_credits_due("106") == 0        # 3rd question: already over-paid
+
 
 def test_website_questions_are_counted_in_the_database():
     """_record_question + _website_questions_today round-trip through the audit log."""

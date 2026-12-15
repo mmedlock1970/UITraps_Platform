@@ -738,7 +738,8 @@ class UITrapsAnalyzer:
             if isinstance(r, dict):
                 r.pop("_pass_metrics", None)
         # Whole-flow findings point at artifact i → its copy after the screens in the crop list.
-        flow_map = (lambda i: n + max(i, 0)) if artifacts else (lambda i: min(max(i, 0), n - 1))
+        flow_map = ((lambda i: n + min(max(i, 0), len(artifacts) - 1)) if artifacts
+                    else (lambda i: min(max(i, 0), n - 1)))
         merged, merge_usage = screen_groups.merge_reports(
             self, flow_rep, flow_map, group_reps, [g[0] for g in groups], [g[1] - g[0] for g in groups])
         merged["_usage_last"] = _sum_usage(*usages, merge_usage)

@@ -250,6 +250,10 @@ def consume_credits(session: Session, user_id: str, n: int) -> tuple[bool, str, 
     sub, reason = _load_usable(session, user_id, lock=True)
     if sub is None:
         return False, reason, {}
+    # A monthly reset inside _load_usable commits, which ends the lock: take it again.
+    sub = session.exec(
+        select(UserSubscription).where(UserSubscription.user_id == user_id).with_for_update()
+    ).first() or sub
     left = _remaining(sub)
     if left < n:
         return False, (OUT_OF_ANALYSES_MSG if left < 1 else _not_enough_msg(n, left)), {}

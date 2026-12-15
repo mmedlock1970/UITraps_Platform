@@ -12,6 +12,7 @@ import os
 import json
 import secrets
 import asyncio
+import math
 import concurrent.futures
 import logging
 import tempfile
@@ -356,27 +357,45 @@ def _require_subscriber_balance(session: Session, user_id: str, endpoint: str, k
 _QUESTION_AUDIT_TYPE = "chat_question"
 
 
-def _website_questions_today(user_id: Optional[str]) -> int:
-    """Questions this subscriber has had answered on the website since midnight UTC (all chats:
-    general, report and /api/ask chat). Counted on OUR server from the audit log, never from the
-    conversation the browser sends (the browser trims it, so a client-side count stalls)."""
+def _website_question_tally(user_id: Optional[str]) -> tuple[int, int]:
+    """(questions answered, credits charged for them) for this subscriber on the website since
+    midnight UTC (all chats: general, report and /api/ask chat). Counted on OUR server from the
+    audit log, never from the conversation the browser sends (the browser trims it)."""
     if not user_id:
-        return 0
+        return 0, 0
     from datetime import datetime as _dt
     from sqlmodel import select as _select, func as _func
     from src.database import APIKey as _APIKey, AnalysisAudit as _Audit
     midnight = _dt.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    with Session(engine) as session:
-        db_key = session.exec(_select(_APIKey).where(_APIKey.key == billing.credit_key(user_id))).first()
-        if not db_key:
-            return 0
-        return int(session.exec(
-            _select(_func.count()).select_from(_Audit).where(
-                _Audit.api_key_id == db_key.id,
-                _Audit.analysis_type == _QUESTION_AUDIT_TYPE,
-                _Audit.created_at >= midnight,
-            )
-        ).one() or 0)
+    try:
+        with Session(engine) as session:
+            db_key = session.exec(_select(_APIKey).where(_APIKey.key == billing.credit_key(user_id))).first()
+            if not db_key:
+                return 0, 0
+            count, charged = session.exec(
+                _select(_func.count(), _func.coalesce(_func.sum(_Audit.credits_used), 0)).select_from(_Audit).where(
+                    _Audit.api_key_id == db_key.id,
+                    _Audit.analysis_type == _QUESTION_AUDIT_TYPE,
+                    _Audit.created_at >= midnight,
+                )
+            ).one()
+            return int(count or 0), int(charged or 0)
+    except Exception:
+        logger.exception("[billing] could not read today's questions for user %s", user_id)
+        return 0, 0
+
+
+def _website_questions_today(user_id: Optional[str]) -> int:
+    """Questions this subscriber has had answered on the website since midnight UTC."""
+    return _website_question_tally(user_id)[0]
+
+
+def _question_credits_due(user_id: Optional[str]) -> int:
+    """Credits the next question owes: what today's questions should have used in all (1 per
+    1-10, including this one) minus what they did use. Self-correcting: if two questions run at
+    once and the count slips, the next question settles the difference."""
+    count, charged = _website_question_tally(user_id)
+    return max(0, math.ceil((count + 1) / credits.CHAT_TURNS_PER_CREDIT) - charged)
 
 
 def _record_question(user_id: Optional[str], charged: int, endpoint: str) -> None:
@@ -398,7 +417,7 @@ def _chat_credits_due(user_id: Optional[str], history=None) -> int:
     non-subscribers, dev mode and smoke-test accounts). `history` is no longer used for counting."""
     if not user_id or _dev_mode_enabled():
         return 0
-    due = credits.chat_turn_credit(_website_questions_today(user_id) + 1)
+    due = _question_credits_due(user_id)
     if due and not billing.is_exempt(user_id):
         with Session(engine) as session:
             ok, _remaining, reason = billing.precheck(session, user_id, due)
@@ -2754,7 +2773,7 @@ async def unified_ask(
             _billing_state = _ask_billing.get()
             if intent.mode == IntentMode.CHAT:
                 # Counted on our server per subscriber per day (see _website_questions_today).
-                _credits_due = credits.chat_turn_credit(_website_questions_today(user_id) + 1)
+                _credits_due = _question_credits_due(user_id)
             else:
                 # Hybrid (a question about a design) analyzes only the first file: bill only that.
                 _bill_files = files[:1] if intent.mode == IntentMode.HYBRID else files
@@ -2809,7 +2828,17 @@ async def unified_ask(
             logger.error("Chat error in /api/ask: %s", e)
             raise _friendly_api_error(e)
         _qstate = _ask_billing.get()
-        if _qstate is not None and _qstate.get("user_id"):
+        if isinstance(result, dict) and result.get("degraded"):
+            # No real answer came back: give back anything taken and don't count the question.
+            if _qstate is not None:
+                for _alloc in _qstate.get("allocations") or []:
+                    try:
+                        with Session(engine) as _s:
+                            billing.give_back(_s, _qstate["user_id"], _alloc)
+                    except Exception:
+                        logger.exception("[billing] could not give back a chat credit")
+                _qstate["allocations"], _qstate["credits"] = [], 0
+        elif _qstate is not None and _qstate.get("user_id"):
             _record_question(_qstate["user_id"], _qstate.get("credits", 0), "/api/ask")
         return {
             "success": True,

@@ -572,20 +572,26 @@ def _get_qa_chat_service():
 
 def _questions_today(session, api_key: str) -> int:
     """How many questions this caller has had answered since midnight UTC."""
+    return _question_tally(session, api_key)[0]
+
+
+def _question_tally(session, api_key: str) -> tuple[int, int]:
+    """(questions answered, credits charged for them) for this caller since midnight UTC."""
     from datetime import datetime
     from sqlmodel import select, func
     from .database import APIKey, AnalysisAudit
     db_key = session.exec(select(APIKey).where(APIKey.key == api_key)).first()
     if not db_key:
-        return 0
+        return 0, 0
     midnight = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    return session.exec(
-        select(func.count()).select_from(AnalysisAudit).where(
+    count, charged = session.exec(
+        select(func.count(), func.coalesce(func.sum(AnalysisAudit.credits_used), 0)).select_from(AnalysisAudit).where(
             AnalysisAudit.api_key_id == db_key.id,
             AnalysisAudit.analysis_type == _QA_AUDIT_TYPE,
             AnalysisAudit.created_at >= midnight,
         )
     ).one()
+    return int(count or 0), int(charged or 0)
 
 
 @_keyed_tool
@@ -623,13 +629,17 @@ def ask_about_traps(question: str, conversation_history: "list[dict] | None" = N
         return {"error": "No authenticated API key in context."}
 
     with Session(engine) as session:
-        asked = _questions_today(session, api_key)
+        asked, charged_today = _question_tally(session, api_key)
     if asked >= _qa_daily_cap():
         return {"error": f"Daily limit reached: {_qa_daily_cap()} questions per day. "
                          "Please try again tomorrow."}
 
     turn = asked + 1
-    due = chat_turn_credit(turn)
+    # What today's questions should have used in all (1 per 1-10, including this one) minus what
+    # they did use: self-correcting if two questions ran at once and the count slipped.
+    import math
+    from .credits import CHAT_TURNS_PER_CREDIT
+    due = max(0, math.ceil(turn / CHAT_TURNS_PER_CREDIT) - charged_today)
     user_id = _subscriber_id()
     if due:
         ok, msg = _precheck(due)
