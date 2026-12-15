@@ -64,6 +64,6 @@
     "analyze_figma": "Analyze one Figma frame by link. 1 credit per 1–20 screens found.",
     "analyze_pdf": "Analyze one PDF (up to 20 pages). 1 credit per 1–20 screens found.",
     "analyze_video": "Analyze a screen recording. 1 credit per 1–20 frames.",
-    "ask_about_traps": "Ask about the UI Tenets & Traps framework. First 10 questions a day free, then 1 credit per 10."
+    "ask_about_traps": "Ask about the UI Tenets & Traps framework. 1 credit per 1-10 questions a day."
   }
 }

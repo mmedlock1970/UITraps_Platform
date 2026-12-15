@@ -5,7 +5,8 @@ How many credits an analysis or chat costs.
   or up to 20 related image files — each may show one screen or several). 1–20 screens = 1 credit,
   21–40 = 2, and so on. Changed from 1 per 10 on 2026-12-14 (Steve): a full upload of 20 image
   files is at least 20 screens and should cost 1 credit.
-  Chats: the first 10 turns are free, then 1 credit per 10 turns (unchanged).
+  Chats: 1 credit per 1–10 turns, from the first turn (turns 1–10 = 1 credit, 11–20 = 2, ...).
+  No free turns (Steve, 2026-12-14): a free allowance made the charging model harder to grasp.
 
 Screens are found by the analyzer (src/screen_groups.py); the bill settles to that count. Before an
 analysis runs, a provisional count comes from SIZE, read from the file with no AI involved, always
@@ -24,7 +25,7 @@ from typing import Iterable, Optional
 SCREENS_PER_CREDIT = 20   # Steve 2026-12-14: up to 20 related image files = at least 20 screens = 1 credit
 PIXELS_PER_SCREEN_1X = 4_000_000          # Figma frames, PDF pages
 PIXELS_PER_SCREEN_UPLOAD = 16_000_000     # uploaded images, assumed 2x
-FREE_CHAT_TURNS = 10
+FREE_CHAT_TURNS = 0   # no free turns (Steve, 2026-12-14); kept for anything importing it
 CHAT_TURNS_PER_CREDIT = 10
 
 
@@ -98,8 +99,8 @@ def credits_for_screens(screens: int) -> int:
 
 
 def chat_turn_credit(turn_number: int) -> int:
-    """Credits due for this chat turn (1-based). Turns 1-10 are free; turn 11 opens the first paid
-    block of 10 (covering 11-20), turn 21 the next, and so on. Charged once per block."""
+    """Credits due for this chat turn (1-based). Turn 1 opens the first block of 10 (covering
+    turns 1-10), turn 11 the next, and so on. Charged once per block, when it opens."""
     if turn_number <= FREE_CHAT_TURNS:
         return 0
     return 1 if (turn_number - FREE_CHAT_TURNS - 1) % CHAT_TURNS_PER_CREDIT == 0 else 0

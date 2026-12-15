@@ -61,7 +61,7 @@ mcp = FastMCP(
         "they are trying to accomplish) for the most accurate analysis. All analysis "
         "runs on UITraps servers — no design files are stored. Each analysis costs 1 "
         "credit per 1–20 screens from your UI Traps balance, charged only when it succeeds. "
-        "Use ask_about_traps for questions about the framework: the first 10 each day are free."
+        "Use ask_about_traps for questions about the framework: 1 credit per 1-10 questions a day."
     ),
 )
 
@@ -509,8 +509,8 @@ def analyze_video(
 # and returns only the answer text — never knowledge-base text, rules or prompts. The assistant's
 # system prompt forbids reproducing the knowledge base (CRITICAL RULE 8 in chat/system_prompt.py).
 #
-# Billed like the website chat, counted per caller per day (UTC): the first FREE_CHAT_TURNS
-# questions each day are free, then 1 credit per CHAT_TURNS_PER_CREDIT questions (src/credits.py).
+# Billed like the website chat, counted per caller per day (UTC): 1 credit per 1-10 questions,
+# charged at questions 1, 11, 21, ... of the day (src/credits.py). No free questions.
 # A daily cap (MCP_QA_DAILY_CAP, default 100) stops bulk extraction by many small questions.
 
 _QA_AUDIT_TYPE = "mcp_question"
@@ -566,9 +566,9 @@ def ask_about_traps(question: str, conversation_history: "list[dict] | None" = N
     Ask a question about the UI Tenets & Traps framework: what a trap means, how to tell two
     traps apart, which traps to watch for in a design, or how to fix a finding from a report.
 
-    Answers come from UI Traps' own assistant, running on UI Traps servers. Your first 10
-    questions each day are free; after that, 1 credit per 10 questions, from the same balance
-    as your analyses. Ask about specific traps or situations — the assistant explains the
+    Answers come from UI Traps' own assistant, running on UI Traps servers. Each day, 1 credit
+    covers 1-10 questions (charged at your 1st, 11th, 21st... question of the day), from the
+    same balance as your analyses. Ask about specific traps or situations — the assistant explains the
     framework in its own words and will not reproduce the knowledge base.
 
     Args:
@@ -607,8 +607,7 @@ def ask_about_traps(question: str, conversation_history: "list[dict] | None" = N
         ok, msg = _precheck(due)
         if not ok:
             return {"error": msg}
-    # Free questions need no balance check: sign-in already requires an active subscription
-    # (as on the website, where free chat turns need no credits).
+    # Questions already covered by today's open block need no balance check.
 
     service = _get_qa_chat_service()
     if service is None:

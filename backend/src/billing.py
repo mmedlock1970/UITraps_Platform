@@ -10,8 +10,8 @@ they run the analysis:
   - through the connector (MCP), after signing in with their email.
 
 Rules:
-  - Costs are in credits, by the rule of 10 (see credits.py): up to 10 screens = 1 credit;
-    a chat's first 10 turns are free, then 1 credit per 10 turns.
+  - Costs are in credits (see credits.py): 1 credit per 1-20 screens found;
+    1 credit per 1-10 chat turns, from the first turn.
   - Charge only after the work succeeds; if credits are taken up front, give them back on failure.
   - People listed in SMOKE_TEST_USER_IDS (our own test accounts) are never charged.
 

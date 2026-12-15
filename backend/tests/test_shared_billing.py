@@ -290,7 +290,7 @@ def test_charge_after_success_takes_what_is_left_never_more(db, monkeypatch):
     assert billing.charge(db, "500", 3) == (1, 0)
 
 
-# ── Chat: first 10 turns free, then 1 credit per 10 ───────────────────────────
+# ── Chat: 1 credit per 1-10 turns, from the first turn ─────────────────────────
 
 def test_chat_credits_due_turns_away_when_owed_and_empty(monkeypatch):
     monkeypatch.setenv("DEV_MODE", "false")
@@ -298,7 +298,10 @@ def test_chat_credits_due_turns_away_when_owed_and_empty(monkeypatch):
     monkeypatch.setattr(app_module, "Session", _NoDbSession)
     monkeypatch.setattr(billing, "precheck", lambda s, uid, n: (False, 0, "You're out of credits"))
     ten_turns = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}] * 10
-    assert app_module._chat_credits_due("106", ten_turns[:18]) == 0     # 10th turn: free
+    assert app_module._chat_credits_due("106", ten_turns[:18]) == 0     # 10th turn: covered by turn 1's credit
+    with pytest.raises(HTTPException) as ei:
+        app_module._chat_credits_due("106", [])                         # 1st turn: 1 credit
+    assert ei.value.status_code == 402
     with pytest.raises(HTTPException) as ei:
         app_module._chat_credits_due("106", ten_turns)                  # 11th turn: 1 credit
     assert ei.value.status_code == 402

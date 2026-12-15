@@ -47,9 +47,9 @@ def test_credits_round_up_per_20_screens():
     assert [c.credits_for_screens(n) for n in (1, 10, 20, 21, 40, 41)] == [1, 1, 1, 2, 2, 3]
 
 
-def test_chat_first_10_turns_free_then_1_per_10():
+def test_chat_1_credit_per_1_to_10_turns_no_free_turns():
     due = [c.chat_turn_credit(n) for n in range(1, 32)]
-    assert sum(due[:10]) == 0
+    assert due[0] == 1 and sum(due[:10]) == 1         # turns 1-10: one credit, at turn 1
     assert due[10] == 1 and sum(due[10:20]) == 1      # turns 11-20: one credit, at turn 11
     assert due[20] == 1 and sum(due[20:30]) == 1      # turns 21-30: one credit, at turn 21
     assert c.count_user_turns([{"role": "user"}, {"role": "assistant"}, {"role": "user"}]) == 2

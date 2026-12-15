@@ -338,9 +338,9 @@ def _require_subscriber_balance(session: Session, user_id: str, endpoint: str, k
 
 
 def _chat_credits_due(user_id: Optional[str], history) -> int:
-    """Rule of 10 for chat: turns 1-10 free, then 1 credit at turns 11, 21, ... Turns away a
-    subscriber who owes a credit and has none (402). Returns the credits to charge after the
-    reply succeeds (0 for free turns, non-subscribers, dev mode and smoke-test accounts)."""
+    """Chat: 1 credit per 1-10 turns, charged at turns 1, 11, 21, ... Turns away a subscriber
+    who owes a credit and has none (402). Returns the credits to charge after the reply succeeds
+    (0 for turns already covered, non-subscribers, dev mode and smoke-test accounts)."""
     if not user_id or _dev_mode_enabled():
         return 0
     due = credits.chat_turn_credit(credits.count_user_turns(history) + 1)
@@ -3304,7 +3304,7 @@ async def report_chat(request: ReportChatRequest):
 
     Accepts the report markdown + prior conversation + a new user message.
     Returns a grounded response without re-running analysis.
-    Credits: a subscriber's first 10 turns are free, then 1 credit per 10 turns (src/credits.py).
+    Credits: 1 credit per 1-10 turns, from the first turn (src/credits.py).
     """
     # The literal "dev-mode" key used to bypass this check even in production. Now only a server
     # running with DEV_MODE=true skips it; everyone else needs a valid key or WordPress login token.
@@ -3320,7 +3320,7 @@ async def report_chat(request: ReportChatRequest):
     if len(request.message) > 2000:
         raise HTTPException(status_code=400, detail="Message too long (max 2000 characters)")
 
-    # Rule of 10: a subscriber's first 10 turns about a report are free, then 1 credit per 10.
+    # Chat: 1 credit per 1-10 turns about a report, charged at turns 1, 11, 21, ...
     _chat_user = _subscriber_for_key(request.api_key)
     _due = _chat_credits_due(_chat_user, request.conversation)
 
