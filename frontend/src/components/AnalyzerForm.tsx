@@ -205,7 +205,8 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
   const kbVersion: KbVersion = 'v2';
   const [selectedTenets, setSelectedTenets] = useState<string[]>(iv?.selectedTenets ?? [...ALL_TENETS]);
   const [verbosity, setVerbosity] = useState<'brief' | 'standard'>(iv?.verbosity ?? 'brief');
-  const [pass1Model, setPass1Model] = useState<'opus' | 'sonnet'>(iv?.pass1Model ?? 'opus');
+  // Kept for saved-form compatibility; the server chooses the model and ignores this.
+  const [pass1Model] = useState<'opus' | 'sonnet'>('sonnet');
   // Thorough coverage is deprecated (inert for both surviving configs) and its toggle was
   // removed — every run is Standard. Kept as a pinned value for the payload/snapshot shape.
   const [thoroughMode] = useState(false);
@@ -853,23 +854,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
 
           {/* Compact option row — segmented controls side by side (labels only, no per-option prose) */}
           <div className={styles.scopeOpts}>
-            {/* Analysis model */}
-            <div className={styles.scopeOpt}>
-              <p className={styles.scopeOptLabel}>Analysis model</p>
-              <div className={styles.kbVersionGroup}>
-                {(['sonnet', 'opus'] as const).map(v => (
-                  <button
-                    key={v}
-                    type="button"
-                    className={`${styles.kbVersionBtn} ${pass1Model === v ? styles.kbVersionBtnActive : ''}`}
-                    onClick={() => setPass1Model(v)}
-                    disabled={disabled}
-                  >
-                    {v === 'opus' ? 'Opus 5.5' : 'Sonnet 5.5'}
-                  </button>
-                ))}
-              </div>
-            </div>
+            {/* No model picker: the system chooses the model for each task (Steve, 2026-12-14). */}
 
             {/* Analysis architecture */}
             <div className={styles.scopeOpt}>

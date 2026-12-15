@@ -1536,7 +1536,7 @@ async def estimate_figma(
             "cost_estimate": {
                 "credits": est_credits,
                 "description": (f"About {est_credits} credit{'s' if est_credits != 1 else ''} "
-                                f"(1 credit per 10 screens found in the frame)")
+                                f"(1 credit per 1–20 screens found in the frame)")
             },
             "figma_available": True
         }
@@ -2629,6 +2629,11 @@ async def unified_ask(
     - Files + context → Trap analysis
     - Files + question (no context) → Hybrid
     """
+    # Customers never choose the model: the system picks it per task (Sonnet for analyses).
+    # A client's pass1_model is ignored unless ALLOW_MODEL_OVERRIDE=true (local testing only).
+    if os.environ.get("ALLOW_MODEL_OVERRIDE", "false").lower() not in ("true", "1", "yes"):
+        pass1_model = None
+
     # Sonnet 5 and Opus 4.8 are the offered models (Haiku dropped): reject anything else at the edge
     # with a clean 400 — before token spend — rather than silently falling back, which would make the
     # report's config line claim a model the run didn't use. analyze_design re-checks (defense in
@@ -2659,7 +2664,7 @@ async def unified_ask(
                 detail="PDF analysis is not available on this server. Please upload PNG, JPG, or WEBP images instead.",
             )
 
-    # Charge credits by the rule of 10 (src/credits.py): analyses by measured screen count, chat
+    # Charge credits (src/credits.py): analyses by the screens found (1 per 1–20), chat
     # from its 11th turn. Skipped in dev mode and for smoke-test user IDs (SMOKE_TEST_USER_IDS).
     _dev_mode = os.environ.get("DEV_MODE", "false").lower() in ("true", "1", "yes")
     _smoke_users = {u.strip() for u in os.environ.get("SMOKE_TEST_USER_IDS", "").split(",") if u.strip()}

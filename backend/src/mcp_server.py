@@ -10,7 +10,7 @@ Authentication: Authorization: Bearer <credential> header, validated by the midd
   Fails closed: nothing else is accepted in production.
 
 Billing: subscribers draw from the SAME balance as the website analyzer (monthly allowance,
-  then purchased extras), by the rule of 10: 1 credit per 10 screens found (a single image showing
+  then purchased extras), 1 credit per 1–20 screens found (a single image showing
   several screens counts each one; see src/screen_groups.py). Charged only after the analysis
   succeeds; every result reports screens_found, credits_used and credits_remaining. See src/billing.py.
   Plain API keys keep their per-key pool (1 per image/frame/page) in usage_service.py.
@@ -60,7 +60,7 @@ mcp = FastMCP(
         "framework. Always provide 'users' (who uses the interface) and 'tasks' (what "
         "they are trying to accomplish) for the most accurate analysis. All analysis "
         "runs on UITraps servers — no design files are stored. Each analysis costs 1 "
-        "credit per 10 screens from your UI Traps balance, charged only when it succeeds. "
+        "credit per 1–20 screens from your UI Traps balance, charged only when it succeeds. "
         "Use ask_about_traps for questions about the framework: the first 10 each day are free."
     ),
 )
@@ -210,7 +210,7 @@ def analyze_screenshots(
     """
     Analyze up to 20 related image files (e.g. the screens of a flow, in order) for usability traps.
 
-    Costs 1 credit per 10 screens from a subscriber's balance (API keys: 1 credit per image). A single image that shows several screens (a flow diagram, a board of mockups) counts each screen. Provide base64-encoded PNG or JPEG screenshots.
+    Costs 1 credit per 1–20 screens found, from a subscriber's balance (API keys: 1 credit per image). A single image that shows several screens (a flow diagram, a board of mockups) counts each screen. Provide base64-encoded PNG or JPEG screenshots.
     Data-URI format ("data:image/png;base64,...") is also accepted.
 
     Args:
@@ -287,7 +287,7 @@ def analyze_figma(
 
     The link must point to a single frame (in Figma: right-click the frame → Copy/Paste as →
     Copy link to selection). The frame may show one screen or several (a flow, a board of
-    mockups); every screen in it is analyzed. Costs 1 credit per 10 screens found, from a
+    mockups); every screen in it is analyzed. Costs 1 credit per 1–20 screens found, from a
     subscriber's balance (API keys: 1 credit). Requires FIGMA_TOKEN on the UITraps server.
 
     Args:
@@ -357,7 +357,7 @@ def analyze_pdf(
     """
     Analyze a PDF document for usability traps.
 
-    Converts each PDF page to an image and analyzes the pages together. Costs 1 credit per 10 screens from a subscriber's balance (API keys: 1 credit per page).
+    Converts each PDF page to an image and analyzes the pages together. Costs 1 credit per 1–20 screens found, from a subscriber's balance (API keys: 1 credit per page).
     Works well for forms, reports, presentations, and document-based interfaces.
 
     Args:
@@ -441,7 +441,7 @@ def analyze_video(
     Analyze a screen recording for UI usability traps.
 
     Extracts key frames from the video where the UI changes and analyzes each.
-    Costs 1 credit per 10 screens (by size) from a subscriber's balance (API keys: 1 credit per extracted frame). Requires FFmpeg on the server.
+    Costs 1 credit per 1–20 frames from a subscriber's balance (API keys: 1 credit per extracted frame). Requires FFmpeg on the server.
 
     Args:
         video_base64: Base64-encoded video file (MP4, MOV, or WebM).

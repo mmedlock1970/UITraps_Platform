@@ -1,19 +1,19 @@
 """
-How many credits an analysis or chat costs: the "rule of 10".
+How many credits an analysis or chat costs.
 
-  1 credit = an analysis of up to 10 screens, or a chat's turns 11-20 (and each 10 after);
-  a chat's first 10 turns are free.
+  Analyses: 1 credit per 1–20 SCREENS found in what the customer submitted (1 PDF, 1 Figma frame,
+  or up to 20 related image files — each may show one screen or several). 1–20 screens = 1 credit,
+  21–40 = 2, and so on. Changed from 1 per 10 on 2026-12-14 (Steve): a full upload of 20 image
+  files is at least 20 screens and should cost 1 credit.
+  Chats: the first 10 turns are free, then 1 credit per 10 turns (unchanged).
 
-Screens are counted by SIZE, not by file (a tall Figma frame or a PDF page can hold a whole flow),
-read from the file itself with no AI involved, and always rounded in the customer's favour:
+Screens are found by the analyzer (src/screen_groups.py); the bill settles to that count. Before an
+analysis runs, a provisional count comes from SIZE, read from the file with no AI involved, always
+rounded in the customer's favour:
 
   - Figma frames and PDF pages (sizes are at 1x):  width x height / 4,000,000, rounded down, min 1.
-    1920 x 1080 -> 1 screen; 1440 x 6000 -> 2 screens; a normal PDF page -> 1 screen.
-  - Uploaded images (screenshots): width x height / 16,000,000, rounded down, min 1.
-    We can't tell whether a screenshot was taken at 1x or 2x, so we assume 2x (4x the pixels),
-    which can only make it count as FEWER screens.
+  - Uploaded images: width x height / 16,000,000, rounded down, min 1 (assumes a 2x screenshot).
 
-Screens are added up across everything in the request; credits = total / 10, rounded up.
 The guiding rule: never charge more credits than a customer would reasonably expect.
 """
 
@@ -21,7 +21,7 @@ import io
 import math
 from typing import Iterable, Optional
 
-SCREENS_PER_CREDIT = 10
+SCREENS_PER_CREDIT = 20   # Steve 2026-12-14: up to 20 related image files = at least 20 screens = 1 credit
 PIXELS_PER_SCREEN_1X = 4_000_000          # Figma frames, PDF pages
 PIXELS_PER_SCREEN_UPLOAD = 16_000_000     # uploaded images, assumed 2x
 FREE_CHAT_TURNS = 10
@@ -93,7 +93,7 @@ def screens_for_figma_frames(frames: Iterable[dict]) -> int:
 
 
 def credits_for_screens(screens: int) -> int:
-    """1 credit per 10 screens, rounded up; at least 1."""
+    """1 credit per 1–20 screens, rounded up; at least 1."""
     return max(1, math.ceil(max(1, int(screens)) / SCREENS_PER_CREDIT))
 
 

@@ -160,7 +160,7 @@ def test_api_ask_refunds_when_analysis_fails(monkeypatch):
 
 
 def test_api_ask_success_keeps_charge_tops_up_and_reports(monkeypatch):
-    """A Figma flow measured at 25 screens after export: 1 credit taken up front, 2 more after."""
+    """45 screens found after the work: 1 credit taken up front, 2 more after (1 per 1–20 screens)."""
     given_back, extra = [], []
     monkeypatch.setattr(app_module, "Session", _NoDbSession)
     monkeypatch.setattr(billing, "give_back", lambda s, uid, alloc: given_back.append(alloc))
@@ -173,12 +173,12 @@ def test_api_ask_success_keeps_charge_tops_up_and_reports(monkeypatch):
         state["user_id"] = "106"
         state["allocations"].append({"monthly": 1})
         state["credits"] += 1
-        app_module._note_ask_screens(25)
+        app_module._note_ask_screens(45)
         return {"success": True}
 
     out = asyncio.run(ok())
     assert given_back == [] and extra == [2]
-    assert out == {"success": True, "credits_used": 3, "credits_remaining": 7, "screens_found": 25}
+    assert out == {"success": True, "credits_used": 3, "credits_remaining": 7, "screens_found": 45}
 
 
 def test_api_ask_route_keeps_its_parameters():

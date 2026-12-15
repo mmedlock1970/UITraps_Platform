@@ -42,8 +42,9 @@ def test_figma_frames():
     assert c.screens_for_figma_frames(frames) == 4
 
 
-def test_credits_round_up_per_10_screens():
-    assert [c.credits_for_screens(n) for n in (1, 10, 11, 12, 20, 21)] == [1, 1, 2, 2, 2, 3]
+def test_credits_round_up_per_20_screens():
+    # 1 credit per 1–20 screens (Steve, 2026-12-14): a full upload of 20 related image files = 1 credit.
+    assert [c.credits_for_screens(n) for n in (1, 10, 20, 21, 40, 41)] == [1, 1, 1, 2, 2, 3]
 
 
 def test_chat_first_10_turns_free_then_1_per_10():
