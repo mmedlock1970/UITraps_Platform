@@ -82,6 +82,7 @@ _STREAM_MIN_TOKENS = 8000
 # Public list price per 1M tokens (USD): (input, output, cache_write, cache_read).
 # Used only for the estimated-cost line in the report header — not billing.
 _MODEL_PRICING = {
+    "claude-fable-5-2":           (8.0, 40.0, 10.00, 0.20), # most capable tier (model comparison tests)
     "claude-opus-5-5":            (4.0, 20.0, 5.00, 0.20),  # current Opus (strong tier)
     "claude-sonnet-5-5":          (2.0, 10.0, 2.50, 0.20),  # current Sonnet (efficient tier)
     "claude-opus-4-8":            (5.0, 25.0, 6.25, 0.50),
@@ -96,7 +97,7 @@ _MODEL_PRICING = {
 # thinking request (thinking runs adaptively) and convert a forced tool_choice to "auto", steering
 # the model to the structured-output tool via a system-prompt instruction instead. Every analyzer
 # call routes through _create_message, which applies this before streaming/creating.
-_CURRENT_GEN_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
+_CURRENT_GEN_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"}
 
 # Set (to a threading.Event) by a caller that wants to know when its model call has started
 # answering — i.e. the prompt has been read and its cached part is now reusable by other calls.
