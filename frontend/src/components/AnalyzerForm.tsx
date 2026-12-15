@@ -260,6 +260,10 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
     const e: Record<string, string> = {};
     const figmaFlowProvided = inputType === 'flow_diagram' && figmaLink.trim().length > 0;
     if (files.length === 0 && !figmaFlowProvided) e.upload = 'Please upload a screenshot, video, or PDF';
+    // One analysis looks at ONE Figma frame (never a whole file); a frame link carries node-id.
+    if (figmaFlowProvided && !/node-id=/.test(figmaLink)) {
+      e.upload = 'Please link to a single frame: in Figma, right-click the frame → Copy/Paste as → Copy link to selection.';
+    }
     if (!screenName.trim()) e.screenName = 'Required';
     if (!platform) e.platform = 'Required';
     if (!productDomain) e.productDomain = 'Required';
@@ -316,10 +320,18 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
     if (!newFiles || newFiles.length === 0) return;
     setFiles(prev => {
       const combined = [...prev, ...Array.from(newFiles)];
-      // Cap image screens at MAX_FLOW_SCREENS with a clear message, rather than letting an
-      // over-long flow fail at the backend. Non-image files (a single video/PDF) are unaffected.
+      // One analysis takes ONE PDF, or up to MAX_FLOW_SCREENS images (each image may show one
+      // screen or several). Keep the rule here with a clear message rather than failing later.
+      const isPdf = (f: File) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+      const pdfs = combined.filter(isPdf);
+      if (pdfs.length > 0 && combined.length > 1) {
+        // The newest PDF replaces everything else.
+        const latest = pdfs[pdfs.length - 1];
+        setUploadNotice(`One analysis takes either one PDF or up to ${MAX_FLOW_SCREENS} images — kept ${latest.name} only.`);
+        return [latest];
+      }
       if (combined.filter(isImageFile).length > MAX_FLOW_SCREENS) {
-        setUploadNotice(`Flow analysis supports up to ${MAX_FLOW_SCREENS} screens — extra images were not added.`);
+        setUploadNotice(`One analysis takes up to ${MAX_FLOW_SCREENS} images — extra images were not added.`);
         let kept = 0;
         return combined.filter(f => !isImageFile(f) || kept++ < MAX_FLOW_SCREENS);
       }

@@ -23,6 +23,24 @@ from pathlib import Path
 import json
 
 
+FRAME_LINK_HELP = (
+    "Please link to a single frame. In Figma, right-click the frame and choose "
+    "Copy/Paste as → Copy link to selection, then paste that link here."
+)
+
+
+class FrameLinkRequired(ValueError):
+    """The Figma link does not point to a frame (a whole file, or a whole page)."""
+
+
+def normalize_node_id(raw: Optional[str]) -> Optional[str]:
+    """Figma links write node ids as 12-34 (or 12%3A34); the API wants 12:34."""
+    if not raw:
+        return None
+    from urllib.parse import unquote
+    return unquote(raw).replace("-", ":")
+
+
 class FigmaAnalyzer:
     """
     Analyzes Figma design files for UI Traps.
@@ -296,6 +314,35 @@ class FigmaAnalyzer:
 
         return flows
 
+    def get_linked_frame(self, figma_url: str, max_retries: int = 3) -> Tuple[str, Dict, str]:
+        """The one frame a Figma link points to. Customers analyze a frame, never a whole file.
+
+        Returns (file_key, frame, file_name); frame = {id, name, page, width, height}.
+        Raises FrameLinkRequired when the link has no node, or points to a whole page."""
+        import time as time_module
+        file_key, raw_node = self.parse_figma_url(figma_url)
+        node_id = normalize_node_id(raw_node)
+        if not node_id:
+            raise FrameLinkRequired("That Figma link points to a whole file. " + FRAME_LINK_HELP)
+        url = f"{self.base_url}/files/{file_key}/nodes"
+        for attempt in range(max_retries + 1):
+            response = requests.get(url, headers=self.headers, params={"ids": node_id, "depth": 1})
+            if response.status_code == 429 and attempt < max_retries:
+                time_module.sleep((2 ** attempt) * 5)
+                continue
+            response.raise_for_status()
+            break
+        data = response.json()
+        node = ((data.get("nodes") or {}).get(node_id) or {}).get("document")
+        if not node:
+            raise FrameLinkRequired("That Figma link doesn't point to a frame we can open. " + FRAME_LINK_HELP)
+        if node.get("type") in ("DOCUMENT", "CANVAS"):
+            raise FrameLinkRequired("That Figma link points to a whole page. " + FRAME_LINK_HELP)
+        box = node.get("absoluteBoundingBox") or {}
+        frame = {"id": node_id, "name": node.get("name", "Figma frame"), "page": "",
+                 "width": box.get("width", 0), "height": box.get("height", 0)}
+        return file_key, frame, data.get("name", "Untitled")
+
     def analyze_figma_file(
         self,
         figma_url: str,
@@ -325,6 +372,33 @@ class FigmaAnalyzer:
             - flows: Prototype navigation structure
         """
         print(f"Parsing Figma URL...")
+        # Customers analyze the frame their link points to — never a whole file. The frame may
+        # show one screen or several; the analyzer finds them (src/screen_groups.py).
+        file_key, frame, file_name = self.get_linked_frame(figma_url)
+        if output_dir:
+            output_path = Path(output_dir)
+            output_path.mkdir(parents=True, exist_ok=True)
+            print(f"Exporting frame: {frame['name']}")
+            safe_name = re.sub(r'[^\w\-_]', '_', frame['name']) or "frame"
+            image_path = output_path / f"{safe_name}.png"
+            image_path.write_bytes(self.export_frame_as_image(file_key, frame['id']))
+            frame['image_path'] = str(image_path)
+        return {
+            'file_info': {'name': file_name, 'key': file_key, 'version': 'unknown', 'last_modified': 'unknown'},
+            'frames': [frame],
+            'flows': [],
+            'total_frames': 1,
+        }
+
+    def _analyze_whole_file_unused(
+        self,
+        figma_url: str,
+        output_dir: Optional[str] = None,
+        cached_file_data: Optional[Dict] = None,
+        max_frames: Optional[int] = None
+    ) -> Dict:
+        """Former whole-file export (every frame in the file, in document order). Not used: the
+        product analyzes the linked frame only. Kept for reference until removed."""
         file_key, node_id = self.parse_figma_url(figma_url)
 
         if cached_file_data:

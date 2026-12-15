@@ -121,7 +121,8 @@ def test_discovery_and_401_points_to_oauth(client):
     assert r.status_code == 401
     assert "resource_metadata=" in r.headers["www-authenticate"]
     prm = client.get("/.well-known/oauth-protected-resource/mcp").json()
-    assert prm["resource"] == "http://localhost/mcp"
+    # Compare with the configured address (set by whichever test module imported the app first).
+    assert prm["resource"] == mcp_oauth.RESOURCE_URL and prm["resource"].endswith("/mcp")
     meta = client.get("/.well-known/oauth-authorization-server").json()
     assert meta["authorization_endpoint"].endswith("/authorize")
     assert "S256" in meta["code_challenge_methods_supported"]

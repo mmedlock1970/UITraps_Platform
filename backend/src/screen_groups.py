@@ -32,7 +32,10 @@ logger = logging.getLogger(__name__)
 
 GROUP_SIZE = 3
 MIN_SCREENS_FOR_GROUPS = 4      # 2–3 separate screens: one pass already is a close look
-MAX_FOUND_SCREENS = 24          # an image showing more than this is treated as one picture
+MAX_FOUND_SCREENS = 60          # most screens taken from one artifact (the first 60, in flow order)
+MAX_CLOSE_LOOK_SCREENS = 40     # most screens given close looks in one analysis (until the
+                                # large-flow work); the whole-flow pass still sees every artifact
+MAX_PARALLEL_PASSES = 6         # close-look passes running at once
 MIN_SCREEN_AREA = 0.01          # a found box smaller than 1% of the image is not a screen
 CROP_MIN_LONG_SIDE = 1200       # small cut-outs are enlarged (up to 4×) so text stays legible
 
@@ -146,12 +149,27 @@ def _clean_boxes(raw) -> List[Dict[str, Any]]:
         if w * h < MIN_SCREEN_AREA:
             continue
         boxes.append({"label": str(b.get("label") or "").strip()[:80], "x": x, "y": y, "width": w, "height": h})
-    if len(boxes) < 2 or len(boxes) > MAX_FOUND_SCREENS:
+    if len(boxes) < 2:
         return []
+    boxes = boxes[:MAX_FOUND_SCREENS]
     # One box covering nearly the whole image means "this is one screen".
     if any(b["width"] * b["height"] > 0.8 for b in boxes):
         return []
     return boxes
+
+
+def find_screens_many(analyzer, image_paths: List[str]) -> Tuple[List[List[Dict[str, Any]]], Optional[dict]]:
+    """find_screens on every artifact image, several at once. Returns (boxes per image, total usage)."""
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        from .analyzer import _sum_usage
+    except ImportError:  # pragma: no cover
+        from analyzer import _sum_usage
+    if not image_paths:
+        return [], None
+    with ThreadPoolExecutor(max_workers=min(8, len(image_paths))) as ex:
+        results = list(ex.map(lambda p: find_screens(analyzer, p), image_paths))
+    return [r[0] for r in results], _sum_usage(*[r[1] for r in results])
 
 
 def crop_screens(image_path: str, boxes: List[Dict[str, Any]], out_dir: str) -> List[str]:
@@ -172,6 +190,7 @@ def crop_screens(image_path: str, boxes: List[Dict[str, Any]], out_dir: str) -> 
                 k = min(4, max(1, round(CROP_MIN_LONG_SIDE / long_side)))
                 if k > 1:
                     crop = crop.resize((crop.width * k, crop.height * k), Image.Resampling.LANCZOS)
+            os.makedirs(out_dir, exist_ok=True)
             p = os.path.join(out_dir, f"screen_{i + 1:02d}.png")
             crop.save(p)
             paths.append(p)

@@ -336,25 +336,45 @@ class UITrapsAnalyzer:
                 f"Multi-screen flow analysis supports at most {MAX_FLOW_SCREENS} screens in one "
                 f"analysis; received {len(_design_files)}. Please submit {MAX_FLOW_SCREENS} or fewer."
             )
-        # Attention that scales with the number of screens (src/screen_groups.py): 4+ screens, or
-        # one image that turns out to hold several screens (a flow diagram, a Figma frame of
-        # mockups), get a whole-flow pass PLUS close looks in groups of ~3, merged into one report.
-        # Applies to the standard one-pass analysis; self-serve and two-pass keep their own shape.
+        # Attention that scales with the number of screens (src/screen_groups.py). Each artifact
+        # image (uploaded image, PDF page, Figma frame) may show one screen or several (a flow
+        # diagram, a board of mockups): the screen finder looks at every one. When the artifacts
+        # hold 4+ screens in all, or any artifact holds several, the run is a whole-flow pass over
+        # the artifacts as submitted (so a diagram's arrows are read) PLUS close looks at the
+        # screens in groups of ~3, merged into one report. Customers are billed for the screens
+        # given close looks. Standard one-pass analysis only; self-serve and two-pass keep theirs.
         _screen_plan = None
         _screen_tmp = None
         _finder_usage = None
-        if not _self_serve and mode != "twopass":
-            if len(_design_files) >= screen_groups.MIN_SCREENS_FOR_GROUPS:
-                _screen_plan = {"screens": list(_design_files), "labels": None, "flow_image": None}
-            elif len(_design_files) == 1 and Path(design_file).suffix.lower() in (".png", ".jpg", ".jpeg"):
-                _boxes, _finder_usage = screen_groups.find_screens(self, design_file)
-                if _boxes:
+        if (not _self_serve and mode != "twopass"
+                and all(Path(p).suffix.lower() in (".png", ".jpg", ".jpeg") for p in _design_files)):
+            _found, _finder_usage = screen_groups.find_screens_many(self, _design_files)
+            _split_any = any(_found)
+            _n_found = sum(len(b) if b else 1 for b in _found)
+            if _split_any or _n_found >= screen_groups.MIN_SCREENS_FOR_GROUPS:
+                if _split_any:
                     _screen_tmp = tempfile.TemporaryDirectory(prefix="uitraps_screens_")
-                    _crops = screen_groups.crop_screens(design_file, _boxes, _screen_tmp.name)
-                    _screen_plan = {"screens": _crops, "labels": [b["label"] for b in _boxes],
-                                    "flow_image": design_file}
-                    print(f"[UITraps] Found {len(_crops)} screens in one image; analyzing the whole "
-                          f"image plus the screens in groups")
+                _screens, _labels = [], []
+                for _i, (_p, _boxes) in enumerate(zip(_design_files, _found)):
+                    if _boxes:
+                        _screens += screen_groups.crop_screens(
+                            _p, _boxes, os.path.join(_screen_tmp.name, f"artifact_{_i + 1:02d}"))
+                        _labels += [b["label"] for b in _boxes]
+                    else:
+                        _screens.append(_p)
+                        _labels.append("")
+                _cap = screen_groups.MAX_CLOSE_LOOK_SCREENS
+                if len(_screens) > _cap:
+                    _cap_note = (f"Found {len(_screens)} screens; the first {_cap} were reviewed closely "
+                                 f"and billed. The whole-flow review covered every screen.")
+                    frame_notice = f"{frame_notice} {_cap_note}" if frame_notice else _cap_note
+                    _screens, _labels = _screens[:_cap], _labels[:_cap]
+                _screen_plan = {"screens": _screens,
+                                "labels": _labels if any(_labels) else None,
+                                "artifacts": list(_design_files) if _split_any else None}
+                if _split_any:
+                    print(f"[UITraps] {len(_design_files)} artifact(s) show {_n_found} screens; analyzing "
+                          f"the whole flow plus the screens in groups")
 
         preloaded_images = None
         if len(_design_files) > 1 and _screen_plan is None:
@@ -378,10 +398,9 @@ class UITrapsAnalyzer:
                 report_style=report_style,
                 profile=profile,
             )
-            # Region crops index into: the screens, then (for a single image) the original image,
-            # which the whole-flow pass looked at.
-            _design_files = list(_screen_plan["screens"]) + (
-                [_screen_plan["flow_image"]] if _screen_plan["flow_image"] else [])
+            # Region crops index into: the screens, then (when screens were cut out of artifacts)
+            # the original artifacts, which the whole-flow pass looked at.
+            _design_files = list(_screen_plan["screens"]) + list(_screen_plan["artifacts"] or [])
         elif mode == "twopass" and is_new_kb(kb_version):
             report = self._twopass(
                 design_file=design_file,
@@ -641,11 +660,11 @@ class UITrapsAnalyzer:
     def _screen_passes(self, plan: Dict[str, Any], **common) -> Dict[str, Any]:
         """Whole-flow pass + close-look passes in groups, run in parallel, merged into one raw
         Pass-1 report (src/screen_groups.py). `plan`: screens (paths, flow order), labels (or
-        None), flow_image (the original image the screens were cut from, or None). The whole-flow
+        None), artifacts (the submitted images the screens were cut from, or None). The whole-flow
         pass must succeed; a failed group is left out (its screens are still covered by the
         whole-flow pass)."""
         from concurrent.futures import ThreadPoolExecutor
-        screens, labels, flow_image = plan["screens"], plan.get("labels"), plan.get("flow_image")
+        screens, labels, artifacts = plan["screens"], plan.get("labels"), plan.get("artifacts")
         n = len(screens)
         images = [self._load_image(p) for p in screens]
         groups = screen_groups.plan_groups(n)
@@ -658,8 +677,14 @@ class UITrapsAnalyzer:
         def _flow():
             _CALL_STARTED.set(started)
             try:
-                if flow_image:
-                    return self._pass1(design_file=flow_image, **common)
+                if artifacts:
+                    # Screens were cut out of artifacts: the whole-flow pass sees the artifacts as
+                    # submitted, so a diagram's arrows and the order between artifacts are kept.
+                    if len(artifacts) == 1:
+                        return self._pass1(design_file=artifacts[0], **common)
+                    side = FLOW_PASS_REDUCED_SIDE if len(artifacts) > FLOW_PASS_FULL_DETAIL_MAX else 1568
+                    return self._pass1(design_file=artifacts[0], preloaded_images=build_multi_screen_blocks(
+                        [self._load_image(p, max_side=side) for p in artifacts]), **common)
                 flow_images = images if n <= FLOW_PASS_FULL_DETAIL_MAX else [
                     self._load_image(p, max_side=FLOW_PASS_REDUCED_SIDE) for p in screens]
                 return self._pass1(design_file=screens[0],
@@ -673,7 +698,7 @@ class UITrapsAnalyzer:
                                                part_of=(a + 1, b, n))
             return self._pass1(design_file=screens[a], preloaded_images=blocks, **common)
 
-        with ThreadPoolExecutor(max_workers=1 + len(groups)) as ex:
+        with ThreadPoolExecutor(max_workers=1 + min(len(groups), screen_groups.MAX_PARALLEL_PASSES)) as ex:
             f_flow = ex.submit(_flow)
             started.wait(timeout=90)
             f_groups = [ex.submit(_group, g) for g in groups]
@@ -691,7 +716,8 @@ class UITrapsAnalyzer:
         for r in group_reps:
             if isinstance(r, dict):
                 r.pop("_pass_metrics", None)
-        flow_map = (lambda i: n) if flow_image else (lambda i: i)
+        # Whole-flow findings point at artifact i → its copy after the screens in the crop list.
+        flow_map = (lambda i: n + i) if artifacts else (lambda i: i)
         merged, merge_usage = screen_groups.merge_reports(
             self, flow_rep, flow_map, group_reps, [g[0] for g in groups])
         merged["_usage_last"] = _sum_usage(*usages, merge_usage)

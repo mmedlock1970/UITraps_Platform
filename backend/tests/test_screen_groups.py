@@ -42,7 +42,8 @@ def test_clean_boxes_needs_two_real_screens():
     assert sg._clean_boxes([_box(0.1, 0.1), _box(0.5, 0.1, 0.01, 0.01)]) == []  # speck dropped → one left
     two = sg._clean_boxes([_box(0.1, 0.1), _box(0.5, 0.1), "junk"])
     assert len(two) == 2
-    assert sg._clean_boxes([_box(i / 30, 0.1, 0.02, 0.6) for i in range(sg.MAX_FOUND_SCREENS + 1)]) == []
+    many = sg._clean_boxes([_box((i % 8) / 8, (i // 8) / 8, 0.12, 0.12) for i in range(64)])
+    assert len(many) == sg.MAX_FOUND_SCREENS             # an image of many screens is not reduced to one
 
 
 def test_crop_screens_cuts_and_enlarges_small_screens(tmp_path):
@@ -191,12 +192,48 @@ def test_ordinary_screenshot_is_one_pass(tmp_path):
     assert len(tools) == 2
 
 
-def test_three_screenshots_stay_one_pass_no_finder(tmp_path):
+def test_three_screenshots_one_screen_each_stay_one_pass(tmp_path):
     a, calls = _analyzer([])
     files = [_img(tmp_path, f"s{i}.png", (400, 800)) for i in range(3)]
     r = a.analyze_design(design_file=files[0], additional_design_files=files[1:], user_context=_UC, kb_version="v2")
     assert r["metadata"]["screens_found"] == 3
-    assert len([kw for kw in calls if kw.get("tools")]) == 1
+    tools = [kw["tools"][0]["name"] for kw in calls if kw.get("tools")]
+    assert tools.count("report_screens") == 3            # every artifact is checked for screens
+    assert len(tools) == 3 + 1                           # then one pass over all three
+
+
+def test_several_images_one_of_them_a_diagram(tmp_path):
+    """3 artifacts: two plain screenshots and a diagram showing 4 screens → 6 screens. The
+    whole-flow pass sees the 3 artifacts as submitted; close looks see the 6 screens."""
+    diagram_boxes = [_box(0.02 + 0.24 * i, 0.3, 0.2, 0.4, f"D{i}") for i in range(4)]
+    calls = []
+    a, _ = _analyzer([])
+    orig = a.client.messages.create.side_effect
+
+    def per_image(**kw):
+        tool = (kw.get("tools") or [{}])[0].get("name")
+        if tool == "report_screens":
+            img = kw["messages"][0]["content"][0]
+            import base64, io
+            with Image.open(io.BytesIO(base64.b64decode(img["source"]["data"]))) as im:
+                wide = im.size[0] > im.size[1]
+            block = Mock(type="tool_use", input={"screens": diagram_boxes if wide else []})
+            block.name = tool
+            m = Mock(content=[block], stop_reason="tool_use")
+            m.usage = Mock(input_tokens=1, output_tokens=1, cache_creation_input_tokens=0, cache_read_input_tokens=0)
+            calls.append(kw)
+            return m
+        calls.append(kw)
+        return orig(**kw)
+    a.client.messages.create.side_effect = per_image
+    files = [_img(tmp_path, "a.png", (400, 800)), _img(tmp_path, "diagram.png", (1600, 800)),
+             _img(tmp_path, "c.png", (400, 800))]
+    r = a.analyze_design(design_file=files[0], additional_design_files=files[1:], user_context=_UC, kb_version="v2")
+    assert r["metadata"]["screens_found"] == 6
+    reports = [kw for kw in calls if kw.get("tools") and kw["tools"][0]["name"] not in ("report_screens", "report_duplicates")]
+    n_images = sorted(sum(1 for b in kw["messages"][0]["content"] if isinstance(b, dict) and b.get("type") == "image")
+                      for kw in reports)
+    assert n_images == [3, 3, 3]          # whole flow over the 3 artifacts; close looks 3 + 3 screens
 
 
 def test_finder_failure_falls_back_to_one_screen(tmp_path):

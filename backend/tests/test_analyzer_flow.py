@@ -79,7 +79,13 @@ def _analyzer(report_for_tool):
 
 
 def _tool_calls(calls):
-    return [kw for kw in calls if "tools" in kw]
+    """Report calls (and the duplicate check). The screen finder's one call per artifact image
+    (src/screen_groups.py) is counted separately — see _finder_calls."""
+    return [kw for kw in calls if "tools" in kw and kw["tools"][0].get("name") != "report_screens"]
+
+
+def _finder_calls(calls):
+    return [kw for kw in calls if "tools" in kw and kw["tools"][0].get("name") == "report_screens"]
 
 
 def _detection_calls(calls):

@@ -44,7 +44,7 @@ from src.estimator import (
 from src.video_processor import is_ffmpeg_available, VideoProcessor
 
 # Figma, Web Crawler, Site Analyzer, and PDF Analyzer
-from src.figma_analyzer import FigmaAnalyzer
+from src.figma_analyzer import FigmaAnalyzer, FrameLinkRequired
 from src.formatters import format_report_as_html, get_report_statistics
 from src.web_crawler import WebCrawler
 from src.site_analyzer import SiteAnalyzer
@@ -1515,40 +1515,28 @@ async def estimate_figma(
         )
 
     try:
+        # The linked frame (customers analyze a frame, never a whole file). Its screens are only
+        # counted when it is analyzed, so credits here are an estimate from the frame's size.
         figma = FigmaAnalyzer()
-        file_key, _ = figma.parse_figma_url(figma_url)
-
-        # Check cache first to avoid hitting Figma API twice
-        file_data = get_cached_figma_data(file_key)
-        if not file_data:
-            file_data = figma.get_file_data(file_key)
-            set_cached_figma_data(file_key, file_data)
-
-        # Get frame count
-        frames = figma.get_all_frames(file_data)
-        frame_count = len(frames)
-
-        # Get prototype flows
-        flows = figma.get_prototype_flows(file_data)
-
-        # Estimate time: ~30 seconds per frame for export + analysis
-        time_min = frame_count * 25
-        time_max = frame_count * 45
+        _file_key, frame, file_name = figma.get_linked_frame(figma_url)
+        est_credits = credits.credits_for_screens(credits.screens_for_figma_frames([frame]))
+        time_min, time_max = 60, 240
 
         return {
             "success": True,
-            "file_name": file_data.get("name", "Untitled"),
-            "frame_count": frame_count,
-            "has_prototype_flows": len(flows) > 0,
-            "flow_count": len(flows),
+            "file_name": file_name,
+            "frame_count": 1,
+            "has_prototype_flows": False,
+            "flow_count": 0,
             "time_estimate": {
                 "min_seconds": time_min,
                 "max_seconds": time_max,
-                "description": f"{time_min // 60}-{time_max // 60} minutes"
+                "description": "1-4 minutes"
             },
             "cost_estimate": {
-                "credits": frame_count,
-                "description": f"{frame_count} credits (1 per frame)"
+                "credits": est_credits,
+                "description": (f"About {est_credits} credit{'s' if est_credits != 1 else ''} "
+                                f"(1 credit per 10 screens found in the frame)")
             },
             "figma_available": True
         }
@@ -1713,7 +1701,8 @@ async def analyze_figma(
                 if _sub_id is not None:
                     _charge_subscriber(session, _sub_id, "/analyze-figma", "figma",
                                        {"frame_count": frame_count, "file_name": figma_result["file_info"]["name"]},
-                                       credits_used=credits.credits_for_screens(credits.screens_for_figma_frames(frames)))
+                                       credits_used=credits.credits_for_screens(
+                                           _screens_in_site_result(result, credits.screens_for_figma_frames(frames))))
                 else:
                     new_usage = increment_usage(session, api_key, frame_count, MONTHLY_LIMIT)
                     log_analysis(session, api_key, "/analyze-figma", "figma", frame_count, "success",
@@ -2508,6 +2497,38 @@ def _give_back_some(session, user_id: str, allocations: list, n: int) -> int:
     return given
 
 
+def _check_artifact_rule(files, figma_url: Optional[str]) -> None:
+    """What one analysis takes: ONE PDF, or ONE Figma frame, or up to MAX_FLOW_SCREENS images (each
+    image may show one screen or several; billing counts the screens found). Raises 400 otherwise."""
+    files = list(files or [])
+    pdfs = [f for f in files if getattr(f, "content_type", "") == "application/pdf"
+            or (getattr(f, "filename", "") or "").lower().endswith(".pdf")]
+    if figma_url and figma_url.strip() and files:
+        raise HTTPException(status_code=400, detail=(
+            "Analyze either a Figma frame or uploaded files, not both. "
+            "Remove the files or the Figma link and try again."))
+    if len(pdfs) > 1:
+        raise HTTPException(status_code=400, detail="Please upload one PDF at a time.")
+    if pdfs and len(files) > 1:
+        raise HTTPException(status_code=400, detail=(
+            f"Upload either one PDF or up to {MAX_FLOW_SCREENS} images, not both."))
+    if len(files) > MAX_FLOW_SCREENS:
+        raise HTTPException(status_code=400, detail=(
+            f"One analysis takes up to {MAX_FLOW_SCREENS} images. You uploaded {len(files)}."))
+
+
+def _screens_in_site_result(result, fallback: int) -> int:
+    """Screens found across a page-by-page (site) analysis — each page's analysis reports its own
+    metadata.screens_found. Falls back to the size-based count if none reported."""
+    total = 0
+    for page in (result or {}).get("page_analyses") or []:
+        try:
+            total += int((((page or {}).get("analysis") or {}).get("metadata") or {}).get("screens_found") or 0)
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return total if total > 0 else fallback
+
+
 async def _measure_upload_screens(files) -> int:
     """Screens in the uploaded files, by size (see src/credits.py). Leaves each file rewound."""
     total = 0
@@ -2729,6 +2750,8 @@ async def unified_ask(
         _input_type = input_type or 'screenshot'
         _is_flow_diagram = _input_type == 'flow_diagram'
 
+        _check_artifact_rule(files, figma_url if _is_flow_diagram else None)
+
         # ── Figma URL flow path ──────────────────────────────────────────────
         if _is_flow_diagram and figma_url and figma_url.strip():
             if not is_figma_available():
@@ -2743,16 +2766,10 @@ async def unified_ask(
             def _run_flow_analysis():
                 with tempfile.TemporaryDirectory() as _tmp_dir:
                     _figma = FigmaAnalyzer()
-                    _file_key, _ = _figma.parse_figma_url(figma_url.strip())
-                    _cached = get_cached_figma_data(_file_key)
-                    # Export the first MAX_FLOW_SCREENS frames in Figma document order
-                    # (get_all_frames: pages in order, then in-page children) — same ceiling the
-                    # image path enforces.
-                    _figma_result = _figma.analyze_figma_file(
-                        figma_url.strip(), _tmp_dir,
-                        cached_file_data=_cached,
-                        max_frames=MAX_FLOW_SCREENS
-                    )
+                    # Export the ONE frame the link points to (a whole-file or whole-page link is
+                    # refused with instructions). The frame may show several screens; the
+                    # analyzer finds them.
+                    _figma_result = _figma.analyze_figma_file(figma_url.strip(), _tmp_dir)
                     _frames = _figma_result['frames']
                     # Provisional count by frame size; settled below to the screens analyzed.
                     _note_ask_screens(credits.screens_for_figma_frames(_frames))
@@ -2810,6 +2827,8 @@ async def unified_ask(
                 }
             except HTTPException:
                 raise
+            except FrameLinkRequired as _e:
+                raise HTTPException(status_code=400, detail=str(_e))
             except Exception as _e:
                 logger.error(f"Flow Figma analysis error: {_e}")
                 _err_str = str(_e)

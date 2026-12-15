@@ -208,13 +208,14 @@ def analyze_screenshots(
     content_type: str = "website",
 ) -> dict:
     """
-    Analyze UI screenshots for usability traps (1–10 images).
+    Analyze UI screenshots for usability traps (1–20 images, e.g. the screens of a flow in order).
 
     Costs 1 credit per 10 screens from a subscriber's balance (API keys: 1 credit per image). A single image that shows several screens (a flow diagram, a board of mockups) counts each screen. Provide base64-encoded PNG or JPEG screenshots.
     Data-URI format ("data:image/png;base64,...") is also accepted.
 
     Args:
-        images_base64: List of base64-encoded screenshots. 1–10 images.
+        images_base64: List of base64-encoded images, 1–20. Each may show one screen or several
+                       (a flow diagram, a board of mockups); every screen found is analyzed.
         users: Who uses this interface — be specific.
                Example: "elderly patients reviewing lab results for the first time"
         tasks: What they are trying to accomplish.
@@ -227,8 +228,9 @@ def analyze_screenshots(
         report_markdown, report_html, statistics, frame_count, screens_found, credits_used, credits_remaining
     """
     count = len(images_base64)
-    if not 1 <= count <= 10:
-        return {"error": "Provide between 1 and 10 images."}
+    from .analyzer import MAX_FLOW_SCREENS
+    if not 1 <= count <= MAX_FLOW_SCREENS:
+        return {"error": f"Provide between 1 and {MAX_FLOW_SCREENS} images."}
 
     tmp_paths = []
     try:
@@ -281,21 +283,20 @@ def analyze_figma(
     max_frames: int = 10,
 ) -> dict:
     """
-    Analyze a Figma file for UI usability traps.
+    Analyze one Figma frame for UI usability traps.
 
-    Exports frames from Figma and analyzes them as one flow. Costs 1 credit per 10 screens from a subscriber's balance (API keys: 1 credit per frame).
-    Prototype flows are analyzed for multi-screen trap detection.
-    Requires FIGMA_TOKEN to be configured on the UITraps server.
+    The link must point to a single frame (in Figma: right-click the frame → Copy/Paste as →
+    Copy link to selection). The frame may show one screen or several (a flow, a board of
+    mockups); every screen in it is analyzed. Costs 1 credit per 10 screens found, from a
+    subscriber's balance (API keys: 1 credit). Requires FIGMA_TOKEN on the UITraps server.
 
     Args:
-        figma_url: Full Figma file URL.
-                   Example: https://www.figma.com/file/abc123/My-App?node-id=0%3A1
+        figma_url: Link to a single Figma frame (it includes node-id=...).
         users: Who uses this interface (e.g. "mobile-first shoppers aged 18–35").
         tasks: What they are trying to accomplish.
         format: Format description (default "Figma design").
         content_type: website | mobile_app | desktop_app | game | other
-        max_frames: Maximum frames to export and analyze. Range 1–20 (default 10). If the file has
-                    more, the report says how many were not analyzed.
+        max_frames: No longer used (one frame is analyzed); accepted for older clients.
 
     Returns:
         report_html, report_markdown, statistics, site_summary, pages_analyzed, screens_found, file_name, credits_used, credits_remaining
@@ -303,85 +304,40 @@ def analyze_figma(
     if not os.environ.get("FIGMA_TOKEN"):
         return {"error": "Figma analysis unavailable — FIGMA_TOKEN not configured on server."}
 
-    max_frames = max(1, min(20, max_frames))
-
     try:
-        from .figma_analyzer import FigmaAnalyzer
-        from .site_analyzer import SiteAnalyzer
-        from .report_generator import generate_site_report
+        from .figma_analyzer import FigmaAnalyzer, FrameLinkRequired
+        from .analyzer import UITrapsAnalyzer
+        from .credits import screens_for_figma_frames
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            figma = FigmaAnalyzer()
-            figma_result = figma.analyze_figma_file(
-                figma_url, tmp_dir, cached_file_data=None, max_frames=max_frames
-            )
-
-            frames = figma_result["frames"]
+            try:
+                figma_result = FigmaAnalyzer().analyze_figma_file(figma_url, tmp_dir)
+            except FrameLinkRequired as e:
+                return {"error": str(e)}
+            frames = [f for f in figma_result["frames"] if f.get("image_path")]
             file_name = figma_result["file_info"]["name"]
-            frame_count = len(frames)
+            if not frames:
+                return {"error": "The Figma frame could not be exported."}
 
-            if frame_count == 0:
-                return {"error": "No frames could be exported from the Figma file."}
-
-            from .credits import screens_for_figma_frames
             screens = screens_for_figma_frames(frames)
-            ok, err = _precheck(frame_count, screens)
+            ok, err = _precheck(1, screens)
             if not ok:
                 return {"error": err}
 
-            user_context = {
-                "users": users,
-                "tasks": tasks,
-                "format": format,
-                "content_type": content_type,
-            }
-            from .analyzer import MAX_FLOW_SCREENS
-            if frame_count <= MAX_FLOW_SCREENS:
-                # Same engine as the website's Figma flow: whole-flow pass + close looks in groups.
-                from .analyzer import UITrapsAnalyzer
-                result = UITrapsAnalyzer().analyze_flow_diagram(
-                    frames=frames, user_context=user_context,
-                    total_frames=figma_result.get("total_frames", frame_count))
-                report = result.get("report") or {}
-                found = _screens_found(result, screens)
-                return {
-                    "report_html": result.get("html", ""),
-                    "report_markdown": result.get("markdown", ""),
-                    "statistics": result.get("statistics", {}),
-                    "site_summary": {"summary_headline": report.get("summary_headline", ""),
-                                     "summary_narrative": report.get("summary_narrative", "")},
-                    "pages_analyzed": frame_count,
-                    "screens_found": found,
-                    "file_name": file_name,
-                    **_commit(frame_count, found),
-                }
-
-            pages = [
-                {
-                    "url": f"figma://{figma_result['file_info']['key']}/{f['id']}",
-                    "title": f["name"],
-                    "screenshot_path": f["image_path"],
-                }
-                for f in frames
-                if f.get("image_path")
-            ]
-
-            user_context = {
-                "users": users,
-                "tasks": tasks,
-                "format": format,
-                "content_type": content_type,
-            }
-            result = SiteAnalyzer().analyze_site(pages, user_context)
-            html = generate_site_report(result, file_name)
-
+            user_context = {"users": users, "tasks": tasks, "format": format, "content_type": content_type}
+            result = UITrapsAnalyzer().analyze_flow_diagram(frames=frames, user_context=user_context)
+            report = result.get("report") or {}
+            found = _screens_found(result, screens)
             return {
-                "report_html": html,
+                "report_html": result.get("html", ""),
+                "report_markdown": result.get("markdown", ""),
                 "statistics": result.get("statistics", {}),
-                "site_summary": result.get("site_summary", {}),
-                "pages_analyzed": len(pages),
+                "site_summary": {"summary_headline": report.get("summary_headline", ""),
+                                 "summary_narrative": report.get("summary_narrative", "")},
+                "pages_analyzed": 1,
+                "screens_found": found,
                 "file_name": file_name,
-                **_commit(frame_count, screens),
+                **_commit(1, found),
             }
 
     except Exception as e:
