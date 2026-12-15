@@ -338,7 +338,7 @@ def _require_subscriber_balance(session: Session, user_id: str, endpoint: str, k
 
 
 def _chat_credits_due(user_id: Optional[str], history) -> int:
-    """Chat: 1 credit per 1-10 turns, charged at turns 1, 11, 21, ... Turns away a subscriber
+    """Chat: 1 credit per 1-20 turns, charged at turns 1, 21, 41, ... Turns away a subscriber
     who owes a credit and has none (402). Returns the credits to charge after the reply succeeds
     (0 for turns already covered, non-subscribers, dev mode and smoke-test accounts)."""
     if not user_id or _dev_mode_enabled():
@@ -876,7 +876,7 @@ async def analyze(
             if _sub_id is not None:
                 new_usage, limit = _charge_subscriber(
                     session, _sub_id, "/analyze", "single_image",
-                    credits_used=credits.credits_for_screens(credits.screens_for_image_bytes(contents)))
+                    credits_used=credits.credits_for_image_files(1))
             else:
                 new_usage = increment_usage(session, api_key, 1, MONTHLY_LIMIT)
                 log_analysis(session, api_key, "/analyze", "single_image", 1, "success")
@@ -1053,7 +1053,7 @@ async def analyze_multi(
         _sub_id = _subscriber_for_key(api_key)
         if _sub_id is not None:
             _require_subscriber_balance(session, _sub_id, "/analyze-multi", "multi_image",
-                                        credits.credits_for_screens(len(images)))
+                                        credits.credits_for_image_files(len(images)))
         limit = get_monthly_limit(session, api_key, MONTHLY_LIMIT)
         current_usage = get_usage(session, api_key)
         credits_needed = len(images)
@@ -1096,8 +1096,7 @@ async def analyze_multi(
             if _sub_id is not None:
                 new_usage, limit = _charge_subscriber(
                     session, _sub_id, "/analyze-multi", "multi_image", {"image_count": len(images)},
-                    credits_used=credits.credits_for_screens(
-                        sum(credits.screens_for_image_path(p) for p in tmp_paths)))
+                    credits_used=credits.credits_for_image_files(len(tmp_paths)))
             else:
                 new_usage = increment_usage(session, api_key, credits_needed, MONTHLY_LIMIT)
                 log_analysis(session, api_key, "/analyze-multi", "multi_image", credits_needed, "success",
@@ -2460,7 +2459,9 @@ def _note_ask_screens(screens: int) -> None:
     that count, charging extra or giving back the difference (bill the screens we find)."""
     state = _ask_billing.get()
     if state is not None:
-        state["screens"] = int(screens)
+        state["found"] = int(screens)
+        if not state.get("per_file"):   # uploaded images are billed per file, not per screen
+            state["screens"] = int(screens)
 
 
 def _note_result_screens(result) -> None:
@@ -2580,8 +2581,9 @@ def _refund_ask_on_failure(fn):
                     if isinstance(result, dict):
                         result.setdefault("credits_used", state["credits"])
                         result.setdefault("credits_remaining", remaining)
-                        if state["screens"] is not None:
-                            result.setdefault("screens_found", state["screens"])
+                        _found = state.get("found") or state["screens"]
+                        if _found is not None:
+                            result.setdefault("screens_found", _found)
                 except Exception:
                     logger.exception("[billing] could not settle credits for user %s", user_id)
             return result
@@ -2685,10 +2687,17 @@ async def unified_ask(
                     _hist = []
                 _credits_due = credits.chat_turn_credit(credits.count_user_turns(_hist) + 1)
             else:
-                _screens = await _measure_upload_screens(files) if files else 1
-                _credits_due = credits.credits_for_screens(_screens)
-                if _billing_state is not None:
-                    _billing_state["screens"] = _screens
+                if files and not figma_url and all(
+                        credits.is_image_upload(f.filename or "", f.content_type or "") for f in files):
+                    # Image files: 1 credit per 1-20 files, however many screens they show (Steve 2026-12-14).
+                    _credits_due = credits.credits_for_image_files(len(files))
+                    if _billing_state is not None:
+                        _billing_state["per_file"] = True
+                else:
+                    _screens = await _measure_upload_screens(files) if files else 1
+                    _credits_due = credits.credits_for_screens(_screens)
+                    if _billing_state is not None:
+                        _billing_state["screens"] = _screens
             if _credits_due > 0:
                 with Session(engine) as session:
                     allowed, reason, _alloc = billing.take_upfront(session, user_id, _credits_due)
@@ -3309,7 +3318,7 @@ async def report_chat(request: ReportChatRequest):
 
     Accepts the report markdown + prior conversation + a new user message.
     Returns a grounded response without re-running analysis.
-    Credits: 1 credit per 1-10 turns, from the first turn (src/credits.py).
+    Credits: 1 credit per 1-20 turns, from the first turn (src/credits.py).
     """
     # The literal "dev-mode" key used to bypass this check even in production. Now only a server
     # running with DEV_MODE=true skips it; everyone else needs a valid key or WordPress login token.
@@ -3325,7 +3334,7 @@ async def report_chat(request: ReportChatRequest):
     if len(request.message) > 2000:
         raise HTTPException(status_code=400, detail="Message too long (max 2000 characters)")
 
-    # Chat: 1 credit per 1-10 turns about a report, charged at turns 1, 11, 21, ...
+    # Chat: 1 credit per 1-20 turns about a report, charged at turns 1, 21, 41, ...
     _chat_user = _subscriber_for_key(request.api_key)
     _due = _chat_credits_due(_chat_user, request.conversation)
 

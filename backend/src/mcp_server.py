@@ -10,8 +10,8 @@ Authentication: Authorization: Bearer <credential> header, validated by the midd
   Fails closed: nothing else is accepted in production.
 
 Billing: subscribers draw from the SAME balance as the website analyzer (monthly allowance,
-  then purchased extras), 1 credit per 1–20 screens found (a single image showing
-  several screens counts each one; see src/screen_groups.py). Charged only after the analysis
+  then purchased extras). One credit = an analysis of up to 20 image files, or of one Figma
+  frame or PDF showing up to 20 screens (screens found, see src/screen_groups.py); or 20 questions. Charged only after the analysis
   succeeds; every result reports screens_found, credits_used and credits_remaining. See src/billing.py.
   Plain API keys keep their per-key pool (1 per image/frame/page) in usage_service.py.
 
@@ -59,9 +59,10 @@ mcp = FastMCP(
         "Analyze UI designs for usability issues using the proprietary UI Tenets & Traps "
         "framework. Always provide 'users' (who uses the interface) and 'tasks' (what "
         "they are trying to accomplish) for the most accurate analysis. All analysis "
-        "runs on UITraps servers — no design files are stored. Each analysis costs 1 "
-        "credit per 1–20 screens from your UI Traps balance, charged only when it succeeds. "
-        "Use ask_about_traps for questions about the framework: 1 credit per 1-10 questions a day."
+        "runs on UITraps servers — no design files are stored. One credit from your UI Traps "
+        "balance = an analysis of up to 20 image files, or of one Figma frame or PDF showing up "
+        "to 20 screens; charged only when it succeeds. "
+        "Use ask_about_traps for questions about the framework: 1 credit per 1-20 questions a day."
     ),
 )
 
@@ -99,7 +100,7 @@ def _subscriber_id() -> "str | None":
     return billing.subscriber_for_credit_key(api_key)
 
 
-def _precheck(credits: int, screens: "int | None" = None) -> tuple[bool, str]:
+def _precheck(credits: int, screens: "int | None" = None, due: "int | None" = None) -> tuple[bool, str]:
     """
     Before running: can the caller afford this analysis? Consumes nothing — we charge only
     after the analysis succeeds (_commit). Returns (ok, error_message).
@@ -122,7 +123,7 @@ def _precheck(credits: int, screens: "int | None" = None) -> tuple[bool, str]:
         from .credits import credits_for_screens
         with Session(engine) as session:
             ok, _remaining, reason = billing.precheck(
-                session, user_id, credits_for_screens(screens if screens is not None else credits))
+                session, user_id, due if due is not None else credits_for_screens(screens if screens is not None else credits))
         return (True, "") if ok else (False, reason)
 
     monthly_limit = int(os.environ.get("MONTHLY_LIMIT", "20"))
@@ -138,7 +139,7 @@ def _precheck(credits: int, screens: "int | None" = None) -> tuple[bool, str]:
     return True, ""
 
 
-def _commit(credits: int, screens: "int | None" = None) -> dict:
+def _commit(credits: int, screens: "int | None" = None, due: "int | None" = None) -> dict:
     """
     After a successful analysis: charge it. Returns the fields every result reports:
     credits_used and credits_remaining.
@@ -154,7 +155,7 @@ def _commit(credits: int, screens: "int | None" = None) -> dict:
         from .credits import credits_for_screens
         with Session(engine) as session:
             charged, remaining = billing.charge(
-                session, user_id, credits_for_screens(screens if screens is not None else credits))
+                session, user_id, due if due is not None else credits_for_screens(screens if screens is not None else credits))
             log_analysis(session, api_key, "/mcp", "mcp_tool", charged, "success")
         return {"credits_used": charged, "credits_remaining": remaining}
 
@@ -210,7 +211,7 @@ def analyze_screenshots(
     """
     Analyze up to 20 related image files (e.g. the screens of a flow, in order) for usability traps.
 
-    Costs 1 credit per 1–20 screens found, from a subscriber's balance (API keys: 1 credit per image). A single image that shows several screens (a flow diagram, a board of mockups) counts each screen. Provide base64-encoded PNG or JPEG screenshots.
+    Costs 1 credit for up to 20 image files, however many screens they show, from a subscriber's balance (API keys: 1 credit per image). An image that shows several screens (a flow diagram, a board of mockups) has every screen analyzed. Provide base64-encoded PNG or JPEG screenshots.
     Data-URI format ("data:image/png;base64,...") is also accepted.
 
     Args:
@@ -240,7 +241,8 @@ def analyze_screenshots(
 
         from .credits import screens_for_image_path
         screens = sum(screens_for_image_path(p) for p in tmp_paths)
-        ok, err = _precheck(count, screens)
+        from .credits import credits_for_image_files
+        ok, err = _precheck(count, screens, due=credits_for_image_files(count))
         if not ok:
             return {"error": err}
 
@@ -258,7 +260,7 @@ def analyze_screenshots(
             "statistics": result.get("statistics", {}),
             "frame_count": result.get("frame_count", count),
             "screens_found": _screens_found(result, screens),
-            **_commit(count, _screens_found(result, screens)),
+            **_commit(count, due=credits_for_image_files(count)),   # 1 credit per 1-20 image files
         }
 
     except Exception as e:
@@ -509,8 +511,8 @@ def analyze_video(
 # and returns only the answer text — never knowledge-base text, rules or prompts. The assistant's
 # system prompt forbids reproducing the knowledge base (CRITICAL RULE 8 in chat/system_prompt.py).
 #
-# Billed like the website chat, counted per caller per day (UTC): 1 credit per 1-10 questions,
-# charged at questions 1, 11, 21, ... of the day (src/credits.py). No free questions.
+# Billed like the website chat, counted per caller per day (UTC): 1 credit per 1-20 questions,
+# charged at questions 1, 21, 41, ... of the day (src/credits.py). No free questions.
 # A daily cap (MCP_QA_DAILY_CAP, default 100) stops bulk extraction by many small questions.
 
 _QA_AUDIT_TYPE = "mcp_question"
@@ -567,7 +569,7 @@ def ask_about_traps(question: str, conversation_history: "list[dict] | None" = N
     traps apart, which traps to watch for in a design, or how to fix a finding from a report.
 
     Answers come from UI Traps' own assistant, running on UI Traps servers. Each day, 1 credit
-    covers 1-10 questions (charged at your 1st, 11th, 21st... question of the day), from the
+    covers 1-20 questions (charged at your 1st, 21st, 41st... question of the day), from the
     same balance as your analyses. Ask about specific traps or situations — the assistant explains the
     framework in its own words and will not reproduce the knowledge base.
 

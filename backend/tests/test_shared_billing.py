@@ -181,6 +181,28 @@ def test_api_ask_success_keeps_charge_tops_up_and_reports(monkeypatch):
     assert out == {"success": True, "credits_used": 3, "credits_remaining": 7, "screens_found": 45}
 
 
+def test_api_ask_image_files_billed_per_file_not_per_screen(monkeypatch):
+    """Up to 20 image files = 1 credit, even if they show 45 screens; screens_found still reported."""
+    extra = []
+    monkeypatch.setattr(app_module, "Session", _NoDbSession)
+    monkeypatch.setattr(billing, "charge", lambda s, uid, n: extra.append(n) or (n, 7))
+    monkeypatch.setattr(billing, "remaining_analyses", lambda s, uid: 7)
+
+    @app_module._refund_ask_on_failure
+    async def ok():
+        state = app_module._ask_billing.get()
+        state["user_id"] = "106"
+        state["per_file"] = True
+        state["allocations"].append({"monthly": 1})
+        state["credits"] += 1
+        app_module._note_ask_screens(45)
+        return {"success": True}
+
+    out = asyncio.run(ok())
+    assert extra == []
+    assert out == {"success": True, "credits_used": 1, "credits_remaining": 7, "screens_found": 45}
+
+
 def test_api_ask_route_keeps_its_parameters():
     """The refund wrapper must not hide the endpoint's form fields from FastAPI."""
     route = next(r for r in app_module.app.routes if getattr(r, "path", "") == "/api/ask")
@@ -308,12 +330,12 @@ def test_chat_credits_due_turns_away_when_owed_and_empty(monkeypatch):
     monkeypatch.setattr(billing, "is_exempt", lambda uid: False)
     monkeypatch.setattr(app_module, "Session", _NoDbSession)
     monkeypatch.setattr(billing, "precheck", lambda s, uid, n: (False, 0, "You're out of credits"))
-    ten_turns = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}] * 10
-    assert app_module._chat_credits_due("106", ten_turns[:18]) == 0     # 10th turn: covered by turn 1's credit
+    ten_turns = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}] * 20   # 20 turns so far
+    assert app_module._chat_credits_due("106", ten_turns[:38]) == 0     # 20th turn: covered by turn 1's credit
     with pytest.raises(HTTPException) as ei:
         app_module._chat_credits_due("106", [])                         # 1st turn: 1 credit
     assert ei.value.status_code == 402
     with pytest.raises(HTTPException) as ei:
-        app_module._chat_credits_due("106", ten_turns)                  # 11th turn: 1 credit
+        app_module._chat_credits_due("106", ten_turns)                  # 21st turn: 1 credit
     assert ei.value.status_code == 402
     assert app_module._chat_credits_due(None, ten_turns) == 0           # not a subscriber
