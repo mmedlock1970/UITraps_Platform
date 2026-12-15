@@ -208,7 +208,7 @@ def analyze_screenshots(
     content_type: str = "website",
 ) -> dict:
     """
-    Analyze UI screenshots for usability traps (1–20 images, e.g. the screens of a flow in order).
+    Analyze up to 20 related image files (e.g. the screens of a flow, in order) for usability traps.
 
     Costs 1 credit per 10 screens from a subscriber's balance (API keys: 1 credit per image). A single image that shows several screens (a flow diagram, a board of mockups) counts each screen. Provide base64-encoded PNG or JPEG screenshots.
     Data-URI format ("data:image/png;base64,...") is also accepted.
@@ -230,7 +230,7 @@ def analyze_screenshots(
     count = len(images_base64)
     from .analyzer import MAX_FLOW_SCREENS
     if not 1 <= count <= MAX_FLOW_SCREENS:
-        return {"error": f"Provide between 1 and {MAX_FLOW_SCREENS} images."}
+        return {"error": f"Provide 1 to {MAX_FLOW_SCREENS} related image files."}
 
     tmp_paths = []
     try:

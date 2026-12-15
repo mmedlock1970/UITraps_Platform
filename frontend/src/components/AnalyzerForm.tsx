@@ -327,11 +327,11 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
       if (pdfs.length > 0 && combined.length > 1) {
         // The newest PDF replaces everything else.
         const latest = pdfs[pdfs.length - 1];
-        setUploadNotice(`One analysis takes either one PDF or up to ${MAX_FLOW_SCREENS} images — kept ${latest.name} only.`);
+        setUploadNotice(`One analysis takes either one PDF or up to ${MAX_FLOW_SCREENS} related image files — kept ${latest.name} only.`);
         return [latest];
       }
       if (combined.filter(isImageFile).length > MAX_FLOW_SCREENS) {
-        setUploadNotice(`One analysis takes up to ${MAX_FLOW_SCREENS} images — extra images were not added.`);
+        setUploadNotice(`One analysis takes up to ${MAX_FLOW_SCREENS} related image files — extra images were not added.`);
         let kept = 0;
         return combined.filter(f => !isImageFile(f) || kept++ < MAX_FLOW_SCREENS);
       }
