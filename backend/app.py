@@ -2633,6 +2633,11 @@ async def unified_ask(
     # A client's pass1_model is ignored unless ALLOW_MODEL_OVERRIDE=true (local testing only).
     if os.environ.get("ALLOW_MODEL_OVERRIDE", "false").lower() not in ("true", "1", "yes"):
         pass1_model = None
+    # Every analysis takes the same route: screen finding, a whole-flow pass, close looks in small
+    # groups, billed by screens found (Steve, 2026-12-14). The old "Two-pass" choice skipped all of
+    # that, so a client's mode=twopass is ignored unless ALLOW_TWOPASS=true (local testing only).
+    if mode == "twopass" and os.environ.get("ALLOW_TWOPASS", "false").lower() not in ("true", "1", "yes"):
+        mode = "single"
 
     # Sonnet 5 and Opus 4.8 are the offered models (Haiku dropped): reject anything else at the edge
     # with a clean 400 — before token spend — rather than silently falling back, which would make the

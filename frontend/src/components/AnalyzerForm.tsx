@@ -210,7 +210,9 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
   // Thorough coverage is deprecated (inert for both surviving configs) and its toggle was
   // removed — every run is Standard. Kept as a pinned value for the payload/snapshot shape.
   const [thoroughMode] = useState(false);
-  const [mode, setMode] = useState<'single' | 'twopass'>(iv?.mode ?? 'single');
+  // No "Two-pass" choice (Steve, 2026-12-14): every analysis takes the same route. Kept as a
+  // pinned value for the payload/snapshot shape; the server also ignores 'twopass'.
+  const mode = 'single' as 'single' | 'twopass';
   const reportStyle = 'trap' as const;  // report style is fixed to By Trap (By-Issue retired)
   // Analysis profile is 'default' (Prompting + KB) — v2 always runs this config.
   const profile: Profile = 'default';
@@ -856,24 +858,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
           <div className={styles.scopeOpts}>
             {/* No model picker: the system chooses the model for each task (Steve, 2026-12-14). */}
 
-            {/* Analysis architecture */}
-            <div className={styles.scopeOpt}>
-              <p className={styles.scopeOptLabel}>Analysis depth</p>
-              <div className={styles.kbVersionGroup}>
-                {(['single', 'twopass'] as const).map(v => (
-                  <button
-                    key={v}
-                    type="button"
-                    className={`${styles.kbVersionBtn} ${mode === v ? styles.kbVersionBtnActive : ''}`}
-                    onClick={() => setMode(v)}
-                    disabled={disabled}
-                  >
-                    {v === 'single' ? 'Single-pass' : 'Two-pass'}
-                  </button>
-                ))}
-              </div>
-              <p className={styles.fieldHint}>Two-pass is slower but more thorough and accurate.</p>
-            </div>
+            {/* No "Analysis depth" choice: every analysis takes the same route (Steve, 2026-12-14). */}
 
             {/* Report detail */}
             <div className={styles.scopeOpt}>
@@ -906,7 +891,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
         )}
         <div className={styles.submitText}>
           <h3>Ready to analyze.</h3>
-          <p>Analysis times will vary from one to several minutes depending on number of tasks, analysis depth, etc.</p>
+          <p>Analysis times will vary from one to several minutes depending on the number of screens and tasks.</p>
         </div>
         <button type="submit" className={styles.btnSubmit} disabled={disabled}>
           Run Analysis

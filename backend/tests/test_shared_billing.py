@@ -186,6 +186,17 @@ def test_api_ask_route_keeps_its_parameters():
     route = next(r for r in app_module.app.routes if getattr(r, "path", "") == "/api/ask")
     names = {p.name for p in route.dependant.body_params}
     assert {"message", "files", "users", "tasks", "figma_url"} <= names
+    # Fields older pages still send stay accepted (additive rule), even though the server ignores them.
+    assert {"mode", "pass1_model"} <= names
+
+
+def test_api_ask_ignores_two_pass_and_model_choice():
+    """Steve 2026-12-14: customers choose neither the route nor the model; old pages' choices are ignored."""
+    import inspect
+    src = inspect.getsource(app_module)
+    assert 'mode == "twopass" and os.environ.get("ALLOW_TWOPASS"' in src
+    assert 'mode = "single"' in src
+    assert 'os.environ.get("ALLOW_MODEL_OVERRIDE", "false")' in src
 
 
 # ── Connector: website login token bills the subscriber ───────────────────────
