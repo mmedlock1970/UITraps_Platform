@@ -105,6 +105,8 @@ class ChatAIService:
                 "Chat response stop_reason=%s output_tokens=%s text_chars=%d",
                 stop, response.usage.output_tokens, len(text),
             )
+        # No real answer (nothing usable came back): callers don't charge for these.
+        degraded = not text.strip()
         if stop == "max_tokens":
             if text.strip():
                 text += "\n\n*(This answer hit the length limit and was cut off. Ask me to continue, or narrow the question.)*"
@@ -118,6 +120,7 @@ class ChatAIService:
 
         return {
             "text": text,
+            "degraded": degraded,
             "sources": self._extract_sources(text),
             "usage": {
                 "inputTokens": response.usage.input_tokens,

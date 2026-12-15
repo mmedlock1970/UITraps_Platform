@@ -118,6 +118,14 @@ def estimate_single_image(file_size_bytes: int) -> AnalysisEstimate:
     )
 
 
+def _image_file_credits(count: int) -> int:
+    try:
+        from .credits import credits_for_image_files
+    except ImportError:  # pragma: no cover
+        from credits import credits_for_image_files
+    return credits_for_image_files(count)
+
+
 def estimate_multi_image(file_sizes_bytes: List[int]) -> AnalysisEstimate:
     """
     Estimate for multiple image analysis.
@@ -144,10 +152,11 @@ def estimate_multi_image(file_sizes_bytes: List[int]) -> AnalysisEstimate:
         total_size_mb=total_size / (1024 * 1024),
         time_min_seconds=count * EstimationConstants.TIME_PER_IMAGE_MIN,
         time_max_seconds=count * EstimationConstants.TIME_PER_IMAGE_MAX,
-        cost_min_credits=count * EstimationConstants.CREDITS_PER_IMAGE,
-        cost_max_credits=count * EstimationConstants.CREDITS_PER_IMAGE,
-        cost_min_dollars=count * EstimationConstants.DOLLARS_PER_CREDIT_MIN,
-        cost_max_dollars=count * EstimationConstants.DOLLARS_PER_CREDIT_MAX,
+        # Screenshots: 1 credit per 1-10 files (src/credits.py).
+        cost_min_credits=_image_file_credits(count),
+        cost_max_credits=_image_file_credits(count),
+        cost_min_dollars=_image_file_credits(count) * EstimationConstants.DOLLARS_PER_CREDIT_MIN,
+        cost_max_dollars=_image_file_credits(count) * EstimationConstants.DOLLARS_PER_CREDIT_MAX,
     )
 
 

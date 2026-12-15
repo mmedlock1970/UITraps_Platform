@@ -73,7 +73,7 @@ function assembleContext(fields: {
   const { platform, productDomain, screenName, expLevel, techSavvy,
           frequency, taskList, priorProducts, userDesc, extraContext, productContext,
           physicalEnv, lighting, gripPosition, attentionalState, kbVersion, selectedTenets,
-          verbosity, pass1Model, figmaLink, thoroughMode, mode, reportStyle, profile, inputType } = fields;
+          verbosity, figmaLink, thoroughMode, mode, reportStyle, profile, inputType } = fields;
 
   const combinedExtra = [
     (figmaLink.trim() && inputType !== 'flow_diagram') ? `Design file: ${figmaLink.trim()}` : '',
@@ -117,7 +117,8 @@ function assembleContext(fields: {
     kb_version: kbVersion,
     tenet_filter: selectedTenets.length > 0 && selectedTenets.length < ALL_TENETS.length ? selectedTenets : undefined,
     verbosity,
-    pass1_model: pass1Model,
+    // No model choice is sent: the server picks the model (Opus for analyses).
+    pass1_model: undefined,
     thorough_mode: thoroughMode || undefined,
     // Two-pass is only supported for new KBs; never send it for legacy v1/v2.
     mode: (kbVersion === 'v1.1' || kbVersion === 'v2') ? mode : 'single',

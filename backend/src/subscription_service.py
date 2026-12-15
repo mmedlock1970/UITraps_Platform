@@ -197,10 +197,13 @@ def _not_enough_msg(needed: int, left: int) -> str:
     )
 
 
-def _load_usable(session: Session, user_id: str) -> tuple[Optional[UserSubscription], str]:
-    sub = session.exec(
-        select(UserSubscription).where(UserSubscription.user_id == user_id)
-    ).first()
+def _load_usable(session: Session, user_id: str, lock: bool = False) -> tuple[Optional[UserSubscription], str]:
+    q = select(UserSubscription).where(UserSubscription.user_id == user_id)
+    if lock:
+        # Lock the row until this transaction commits, so two requests at the same moment can't
+        # both spend the same last credit (Postgres; SQLite ignores it and serializes writes anyway).
+        q = q.with_for_update()
+    sub = session.exec(q).first()
     if not sub:
         return None, NO_SUBSCRIPTION_MSG
     _apply_monthly_reset(session, sub)
@@ -244,7 +247,7 @@ def consume_credits(session: Session, user_id: str, n: int) -> tuple[bool, str, 
     to hand to refund_credits if the work then fails.
     """
     n = max(1, int(n))
-    sub, reason = _load_usable(session, user_id)
+    sub, reason = _load_usable(session, user_id, lock=True)
     if sub is None:
         return False, reason, {}
     left = _remaining(sub)
@@ -265,7 +268,7 @@ def refund_credits(session: Session, user_id: str, allocation: Optional[dict]) -
     if not allocation:
         return
     sub = session.exec(
-        select(UserSubscription).where(UserSubscription.user_id == user_id)
+        select(UserSubscription).where(UserSubscription.user_id == user_id).with_for_update()
     ).first()
     if not sub:
         return

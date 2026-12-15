@@ -127,15 +127,31 @@ MONTHLY_LIMIT = int(os.environ.get("MONTHLY_LIMIT", "20"))
 # Shared secret for WooCommerce webhook calls (set same value in WordPress and Railway env vars)
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 
+# Safety net: on Railway's production environment the local-testing switches are forced off, even
+# if someone leaves them set. DEV_MODE there would mean free analyses and an open connector;
+# ALLOW_MODEL_OVERRIDE / ALLOW_TWOPASS would let customers choose the model or route.
+_FORCED_OFF = []
+if os.environ.get("RAILWAY_ENVIRONMENT_NAME", "").strip().lower() == "production":
+    for _flag in ("DEV_MODE", "ALLOW_MODEL_OVERRIDE", "ALLOW_TWOPASS"):
+        if os.environ.get(_flag, "false").strip().lower() in ("true", "1", "yes"):
+            os.environ[_flag] = "false"
+            _FORCED_OFF.append(_flag)
+    if _FORCED_OFF:
+        logger.warning("[security-config] forced OFF on production: %s (delete them in Railway)",
+                       ", ".join(_FORCED_OFF))
+
 # One startup line saying which security settings are PRESENT (never their values), so the deploy
 # log shows at a glance whether production is configured. Logged on every start, including uvicorn.
 logger.info(
-    "[security-config] VALID_API_KEYS=%s WEBHOOK_SECRET=%s JWT_SECRET=%s DEV_MODE=%s MCP_AUTH_DISABLED=%s",
+    "[security-config] VALID_API_KEYS=%s WEBHOOK_SECRET=%s JWT_SECRET=%s DEV_MODE=%s MCP_AUTH_DISABLED=%s "
+    "ALLOW_MODEL_OVERRIDE=%s ALLOW_TWOPASS=%s",
     "set" if os.environ.get("VALID_API_KEYS", "").strip() else "EMPTY",
     "set" if WEBHOOK_SECRET else "EMPTY",
     "set" if len(os.environ.get("JWT_SECRET", "")) >= 32 else "MISSING/SHORT",
     os.environ.get("DEV_MODE", "false").lower() in ("true", "1", "yes"),
     "present (ignored)" if os.environ.get("MCP_AUTH_DISABLED", "").strip() else "absent",
+    os.environ.get("ALLOW_MODEL_OVERRIDE", "false").lower() in ("true", "1", "yes"),
+    os.environ.get("ALLOW_TWOPASS", "false").lower() in ("true", "1", "yes"),
 )
 
 # Simple in-memory cache for Figma file data (avoids hitting API twice for estimate + analyze)
@@ -337,13 +353,52 @@ def _require_subscriber_balance(session: Session, user_id: str, endpoint: str, k
         raise HTTPException(status_code=402, detail=reason)
 
 
-def _chat_credits_due(user_id: Optional[str], history) -> int:
-    """Chat: 1 credit per 1-10 turns, charged at turns 1, 11, 21, ... Turns away a subscriber
-    who owes a credit and has none (402). Returns the credits to charge after the reply succeeds
-    (0 for turns already covered, non-subscribers, dev mode and smoke-test accounts)."""
+_QUESTION_AUDIT_TYPE = "chat_question"
+
+
+def _website_questions_today(user_id: Optional[str]) -> int:
+    """Questions this subscriber has had answered on the website since midnight UTC (all chats:
+    general, report and /api/ask chat). Counted on OUR server from the audit log, never from the
+    conversation the browser sends (the browser trims it, so a client-side count stalls)."""
+    if not user_id:
+        return 0
+    from datetime import datetime as _dt
+    from sqlmodel import select as _select, func as _func
+    from src.database import APIKey as _APIKey, AnalysisAudit as _Audit
+    midnight = _dt.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    with Session(engine) as session:
+        db_key = session.exec(_select(_APIKey).where(_APIKey.key == billing.credit_key(user_id))).first()
+        if not db_key:
+            return 0
+        return int(session.exec(
+            _select(_func.count()).select_from(_Audit).where(
+                _Audit.api_key_id == db_key.id,
+                _Audit.analysis_type == _QUESTION_AUDIT_TYPE,
+                _Audit.created_at >= midnight,
+            )
+        ).one() or 0)
+
+
+def _record_question(user_id: Optional[str], charged: int, endpoint: str) -> None:
+    """Count one answered website question for today's tally (and log any credit it used)."""
+    if not user_id:
+        return
+    try:
+        with Session(engine) as session:
+            log_analysis(session, billing.credit_key(user_id), endpoint, _QUESTION_AUDIT_TYPE,
+                         int(charged or 0), "success")
+    except Exception:
+        logger.exception("[billing] could not record a question for user %s", user_id)
+
+
+def _chat_credits_due(user_id: Optional[str], history=None) -> int:
+    """Questions: 1 credit per 1-10, charged at a subscriber's 1st, 11th, 21st... question of the
+    day (UTC), counted on our server. Turns away a subscriber who owes a credit and has none (402).
+    Returns the credits to charge after the reply succeeds (0 when already covered, and for
+    non-subscribers, dev mode and smoke-test accounts). `history` is no longer used for counting."""
     if not user_id or _dev_mode_enabled():
         return 0
-    due = credits.chat_turn_credit(credits.count_user_turns(history) + 1)
+    due = credits.chat_turn_credit(_website_questions_today(user_id) + 1)
     if due and not billing.is_exempt(user_id):
         with Session(engine) as session:
             ok, _remaining, reason = billing.precheck(session, user_id, due)
@@ -352,15 +407,20 @@ def _chat_credits_due(user_id: Optional[str], history) -> int:
     return due
 
 
-def _charge_chat(user_id: Optional[str], due: int) -> dict:
-    """After a successful chat reply: charge what _chat_credits_due said. Returns the
-    credits_used / credits_remaining fields for the response (empty for non-subscribers)."""
+def _charge_chat(user_id: Optional[str], due: int, endpoint: str = "/chat") -> dict:
+    """After a successful chat reply: charge what _chat_credits_due said and count the question.
+    Returns the credits_used / credits_remaining fields for the response (empty for
+    non-subscribers). Never fails the request: the reply has already been produced."""
     if not user_id:
         return {}
-    with Session(engine) as session:
-        charged, remaining = billing.charge(session, user_id, due) if due else (0, billing.remaining_analyses(session, user_id))
-        if charged:
-            log_analysis(session, billing.credit_key(user_id), "/chat", "chat", charged, "success")
+    try:
+        with Session(engine) as session:
+            charged, remaining = billing.charge(session, user_id, due) if due else (0, billing.remaining_analyses(session, user_id))
+    except Exception:
+        logger.exception("[billing] could not charge chat for user %s", user_id)
+        return {}
+    if not _dev_mode_enabled():
+        _record_question(user_id, charged, endpoint)
     return {"credits_used": charged, "credits_remaining": remaining}
 
 
@@ -705,6 +765,8 @@ class ChatResponse(BaseModel):
     sources: list[str] = []
     usage: Optional[dict] = None
     mode: str = "chat"
+    credits_used: Optional[int] = None
+    credits_remaining: Optional[int] = None
 
 
 class UnifiedAskResponse(BaseModel):
@@ -1517,7 +1579,8 @@ async def estimate_figma(
         # The linked frame (customers analyze a frame, never a whole file). Its screens are only
         # counted when it is analyzed, so credits here are an estimate from the frame's size.
         figma = FigmaAnalyzer()
-        _file_key, frame, file_name = figma.get_linked_frame(figma_url)
+        # Off the event loop: a slow or rate-limited Figma API must not stall other requests.
+        _file_key, frame, file_name = await asyncio.to_thread(figma.get_linked_frame, figma_url)
         est_credits = credits.credits_for_screens(credits.screens_for_figma_frames([frame]))
         time_min, time_max = 60, 240
 
@@ -1598,8 +1661,9 @@ async def estimate_url(
             "description": f"{time_min // 60}-{time_max // 60} minutes (up to {max_pages} pages)"
         },
         "cost_estimate": {
-            "credits": max_pages,
-            "description": f"Up to {max_pages} credits (1 per page)"
+            "credits": credits.credits_for_screens(max_pages),
+            "description": (f"Up to {credits.credits_for_screens(max_pages)} credit"
+                            f"{'s' if credits.credits_for_screens(max_pages) != 1 else ''} (1 credit per 1–10 pages)")
         },
         "playwright_available": True
     }
@@ -1644,8 +1708,8 @@ async def analyze_figma(
                 figma = FigmaAnalyzer()
                 file_key, _ = figma.parse_figma_url(figma_url)
                 cached_data = get_cached_figma_data(file_key)
-                figma_result = figma.analyze_figma_file(
-                    figma_url, tmp_dir,
+                figma_result = await asyncio.to_thread(   # off the event loop (Figma can be slow)
+                    figma.analyze_figma_file, figma_url, tmp_dir,
                     cached_file_data=cached_data,
                     max_frames=max_frames
                 )
@@ -2439,7 +2503,11 @@ async def api_chat(
     except Exception as e:
         logger.error("Chat error: %s", e)
         raise _friendly_api_error(e)
-    _charge_chat(_chat_user, _due)
+    if isinstance(result, dict) and result.get("degraded"):
+        return result     # no real answer came back: neither charged nor counted
+    _credit_fields = _charge_chat(_chat_user, _due, "/api/chat")
+    if isinstance(result, dict) and _credit_fields:
+        result = {**result, **_credit_fields}
     return result
 
 
@@ -2675,8 +2743,8 @@ async def unified_ask(
                 detail="PDF analysis is not available on this server. Please upload PNG, JPG, or WEBP images instead.",
             )
 
-    # Charge credits (src/credits.py): analyses by the screens found (1 per 1–10), chat
-    # from its 11th turn. Skipped in dev mode and for smoke-test user IDs (SMOKE_TEST_USER_IDS).
+    # Charge credits (src/credits.py): screenshots per file (1 per 1-10), PDFs/frames by the
+    # screens found (1 per 1-10), questions 1 per 1-10 a day. Skipped in dev mode and for smoke-test user IDs (SMOKE_TEST_USER_IDS).
     _dev_mode = os.environ.get("DEV_MODE", "false").lower() in ("true", "1", "yes")
     _smoke_users = {u.strip() for u in os.environ.get("SMOKE_TEST_USER_IDS", "").split(",") if u.strip()}
     _is_analysis = intent.mode in (IntentMode.ANALYSIS, IntentMode.HYBRID, IntentMode.URL_ANALYSIS)
@@ -2685,20 +2753,19 @@ async def unified_ask(
         if user_id not in _smoke_users:
             _billing_state = _ask_billing.get()
             if intent.mode == IntentMode.CHAT:
-                try:
-                    _hist = json.loads(conversation_history) if conversation_history else []
-                except (json.JSONDecodeError, TypeError):
-                    _hist = []
-                _credits_due = credits.chat_turn_credit(credits.count_user_turns(_hist) + 1)
+                # Counted on our server per subscriber per day (see _website_questions_today).
+                _credits_due = credits.chat_turn_credit(_website_questions_today(user_id) + 1)
             else:
-                if files and not figma_url and all(
-                        credits.is_image_upload(f.filename or "", f.content_type or "") for f in files):
+                # Hybrid (a question about a design) analyzes only the first file: bill only that.
+                _bill_files = files[:1] if intent.mode == IntentMode.HYBRID else files
+                if _bill_files and all(
+                        credits.is_image_upload(f.filename or "", f.content_type or "") for f in _bill_files):
                     # Screenshots: 1 credit per 1-10 files, however many screens they show (Steve 2026-12-14).
-                    _credits_due = credits.credits_for_image_files(len(files))
+                    _credits_due = credits.credits_for_image_files(len(_bill_files))
                     if _billing_state is not None:
                         _billing_state["per_file"] = True
                 else:
-                    _screens = await _measure_upload_screens(files) if files else 1
+                    _screens = await _measure_upload_screens(_bill_files) if _bill_files else 1
                     _credits_due = credits.credits_for_screens(_screens)
                     if _billing_state is not None:
                         _billing_state["screens"] = _screens
@@ -2741,6 +2808,9 @@ async def unified_ask(
         except Exception as e:
             logger.error("Chat error in /api/ask: %s", e)
             raise _friendly_api_error(e)
+        _qstate = _ask_billing.get()
+        if _qstate is not None and _qstate.get("user_id"):
+            _record_question(_qstate["user_id"], _qstate.get("credits", 0), "/api/ask")
         return {
             "success": True,
             "mode": "chat",
@@ -3403,7 +3473,7 @@ async def report_chat(request: ReportChatRequest):
 
         # Robust to a leading thinking block (a thinking-on model would put it at content[0]).
         _text = next((b.text for b in response.content if getattr(b, "type", None) == "text"), "")
-        _credit_fields = _charge_chat(_chat_user, _due)
+        _credit_fields = _charge_chat(_chat_user, _due, "/analyze/chat")
         return {"success": True, "response": _text, **_credit_fields}
 
     except Exception as e:

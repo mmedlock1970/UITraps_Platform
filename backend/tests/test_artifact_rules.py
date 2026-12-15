@@ -57,7 +57,7 @@ class _Resp:
 def _figma(monkeypatch, node):
     calls = []
 
-    def fake_get(url, headers=None, params=None):
+    def fake_get(url, headers=None, params=None, timeout=None):
         calls.append((url, params))
         return _Resp({"name": "Bank app", "nodes": {"12:34": {"document": node}} if node else {}})
     monkeypatch.setattr(fa.requests, "get", fake_get)

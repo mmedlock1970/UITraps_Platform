@@ -60,4 +60,5 @@ class ChatService:
             "sources": result["sources"],
             "usage": result["usage"],
             "mode": "chat",
+            "degraded": bool(result.get("degraded")),   # no real answer: not charged
         }

@@ -39,6 +39,12 @@ MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": 
 
 
 @pytest.fixture(autouse=True)
+def _billing_on(monkeypatch):
+    """These tests check charging; a developer-mode server never charges (billing.is_exempt)."""
+    monkeypatch.setenv("DEV_MODE", "false")
+
+
+@pytest.fixture(autouse=True)
 def _fresh_code_limit():
     """The local test database persists between runs, so sign-in codes from earlier runs counted
     toward the 5-codes-per-email-per-hour limit and failed these tests after a few runs in an hour.

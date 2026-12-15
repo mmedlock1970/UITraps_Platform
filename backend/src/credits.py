@@ -111,6 +111,8 @@ def credits_for_image_files(files: int) -> int:
 def is_image_upload(filename: str, content_type: str = "") -> bool:
     """True for an uploaded still image (PNG, JPG, WebP, GIF, ...), not a PDF or video."""
     ct = (content_type or "").lower()
+    if ct == "application/pdf" or (filename or "").lower().endswith(".pdf"):
+        return False   # a PDF is billed by the screens found, whatever its label says
     if ct.startswith("image/"):
         return True
     return (filename or "").lower().rsplit(".", 1)[-1] in ("png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff")

@@ -360,17 +360,21 @@ class UITrapsAnalyzer:
                 if _split_any:
                     _screen_tmp = tempfile.TemporaryDirectory(prefix="uitraps_screens_")
                 _screens, _labels = [], []
+                _cap = screen_groups.MAX_CLOSE_LOOK_SCREENS
                 for _i, (_p, _boxes) in enumerate(zip(_design_files, _found)):
+                    _room = _cap - len(_screens)
+                    if _room <= 0:
+                        break               # don't cut out screens that won't get a close look
                     if _boxes:
+                        _boxes = _boxes[:_room]
                         _screens += screen_groups.crop_screens(
                             _p, _boxes, os.path.join(_screen_tmp.name, f"artifact_{_i + 1:02d}"))
                         _labels += [b["label"] for b in _boxes]
                     else:
                         _screens.append(_p)
                         _labels.append("")
-                _cap = screen_groups.MAX_CLOSE_LOOK_SCREENS
-                if len(_screens) > _cap:
-                    _cap_note = (f"Found {len(_screens)} screens; the first {_cap} were reviewed closely "
+                if _n_found > _cap:
+                    _cap_note = (f"Found {_n_found} screens; the first {_cap} were reviewed closely "
                                  f"and billed. The whole-flow review covered every screen.")
                     frame_notice = f"{frame_notice} {_cap_note}" if frame_notice else _cap_note
                     _screens, _labels = _screens[:_cap], _labels[:_cap]
@@ -703,11 +707,21 @@ class UITrapsAnalyzer:
                                                part_of=(a + 1, b, n))
             return self._pass1(design_file=screens[a], preloaded_images=blocks, **common)
 
-        with ThreadPoolExecutor(max_workers=1 + min(len(groups), screen_groups.MAX_PARALLEL_PASSES)) as ex:
+        ex = ThreadPoolExecutor(max_workers=1 + min(len(groups), screen_groups.MAX_PARALLEL_PASSES))
+        try:
             f_flow = ex.submit(_flow)
             started.wait(timeout=90)
+            # The whole-flow pass must succeed: if it already failed, don't start (and pay for) the
+            # close looks — the analysis fails either way.
+            if f_flow.done() and f_flow.exception() is not None:
+                raise f_flow.exception()
             f_groups = [ex.submit(_group, g) for g in groups]
-            flow_rep = f_flow.result()
+            try:
+                flow_rep = f_flow.result()
+            except BaseException:
+                for f in f_groups:
+                    f.cancel()          # close looks not yet started are not run (or billed)
+                raise
             group_reps = []
             for g, fut in zip(groups, f_groups):
                 try:
@@ -715,6 +729,8 @@ class UITrapsAnalyzer:
                 except Exception as e:
                     logger.warning("[UITraps] close-look pass for screens %d-%d failed: %s", g[0] + 1, g[1], e)
                     group_reps.append(None)
+        finally:
+            ex.shutdown(wait=True, cancel_futures=True)
 
         usages = [r.pop("_usage_last", None) for r in [flow_rep] + group_reps if isinstance(r, dict)]
         truncated = any(bool(r.pop("_truncated", False)) for r in [flow_rep] + group_reps if isinstance(r, dict))
@@ -722,9 +738,9 @@ class UITrapsAnalyzer:
             if isinstance(r, dict):
                 r.pop("_pass_metrics", None)
         # Whole-flow findings point at artifact i → its copy after the screens in the crop list.
-        flow_map = (lambda i: n + i) if artifacts else (lambda i: i)
+        flow_map = (lambda i: n + max(i, 0)) if artifacts else (lambda i: min(max(i, 0), n - 1))
         merged, merge_usage = screen_groups.merge_reports(
-            self, flow_rep, flow_map, group_reps, [g[0] for g in groups])
+            self, flow_rep, flow_map, group_reps, [g[0] for g in groups], [g[1] - g[0] for g in groups])
         merged["_usage_last"] = _sum_usage(*usages, merge_usage)
         if truncated:
             merged["_truncated"] = True

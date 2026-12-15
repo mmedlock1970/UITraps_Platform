@@ -101,10 +101,15 @@ class FigmaAnalyzer:
             )
 
         file_key = match.group(1)
+        # A branch link (/design/KEY/branch/BRANCHKEY/...) points at the branch's own file.
+        branch = re.search(r'figma\.com/(?:file|design|proto)/[a-zA-Z0-9]+/branch/([a-zA-Z0-9]+)', url)
+        if branch:
+            file_key = branch.group(1)
 
-        # Check for node-id parameter
+        # The node-id query parameter itself (not e.g. starting-point-node-id on prototype links),
+        # stopping at the next parameter or a #fragment.
         node_id = None
-        node_match = re.search(r'node-id=([^&]+)', url)
+        node_match = re.search(r'[?&]node-id=([^&#]+)', url)
         if node_match:
             node_id = node_match.group(1)
 
@@ -128,7 +133,7 @@ class FigmaAnalyzer:
         url = f"{self.base_url}/files/{file_key}"
 
         for attempt in range(max_retries + 1):
-            response = requests.get(url, headers=self.headers)
+            response = requests.get(url, headers=self.headers, timeout=60)
 
             if response.status_code == 429:  # Rate limited
                 if attempt < max_retries:
@@ -220,7 +225,7 @@ class FigmaAnalyzer:
         }
 
         for attempt in range(max_retries + 1):
-            response = requests.get(url, headers=self.headers, params=params)
+            response = requests.get(url, headers=self.headers, params=params, timeout=120)
 
             if response.status_code == 429:  # Rate limited
                 if attempt < max_retries:
@@ -241,7 +246,7 @@ class FigmaAnalyzer:
             raise ValueError(f"Failed to get image URL for node {node_id}")
 
         # Download the actual image
-        image_response = requests.get(image_url)
+        image_response = requests.get(image_url, timeout=120)
         image_response.raise_for_status()
 
         return image_response.content
@@ -326,7 +331,7 @@ class FigmaAnalyzer:
             raise FrameLinkRequired("That Figma link points to a whole file. " + FRAME_LINK_HELP)
         url = f"{self.base_url}/files/{file_key}/nodes"
         for attempt in range(max_retries + 1):
-            response = requests.get(url, headers=self.headers, params={"ids": node_id, "depth": 1})
+            response = requests.get(url, headers=self.headers, params={"ids": node_id, "depth": 1}, timeout=30)
             if response.status_code == 429 and attempt < max_retries:
                 time_module.sleep((2 ** attempt) * 5)
                 continue

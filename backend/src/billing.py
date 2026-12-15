@@ -45,7 +45,9 @@ def _smoke_test_users() -> set:
 
 
 def is_exempt(user_id: str) -> bool:
-    """Our own test accounts are never charged."""
+    """Our own test accounts are never charged, and nobody is charged on a DEV_MODE server."""
+    if os.environ.get("DEV_MODE", "false").lower() in ("true", "1", "yes"):
+        return True
     return str(user_id) in _smoke_test_users()
 
 

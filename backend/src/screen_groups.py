@@ -113,7 +113,7 @@ def find_screens(analyzer, image_path: str) -> Tuple[List[Dict[str, Any]], Optio
         model = getattr(analyzer, "helper_model", analyzer.model)
         resp = analyzer._create_message(
             model=model,
-            max_tokens=4000,
+            max_tokens=16000,   # room for the model's thinking as well as the answer
             system="You locate user-interface screens in images. Answer only with the report_screens tool.",
             tools=[_FINDER_TOOL],
             tool_choice={"type": "tool", "name": "report_screens"},
@@ -129,6 +129,14 @@ def find_screens(analyzer, image_path: str) -> Tuple[List[Dict[str, Any]], Optio
     except Exception as e:
         logger.warning("[screens] finder failed, treating image as one screen: %s", e)
         return [], None
+
+
+def _overlap_share(a: dict, b: dict) -> float:
+    """Share of the smaller box's area covered by the overlap of boxes a and b (0..1)."""
+    ix = max(0.0, min(a["x"] + a["width"], b["x"] + b["width"]) - max(a["x"], b["x"]))
+    iy = max(0.0, min(a["y"] + a["height"], b["y"] + b["height"]) - max(a["y"], b["y"]))
+    small = min(a["width"] * a["height"], b["width"] * b["height"])
+    return (ix * iy) / small if small > 0 else 0.0
 
 
 def _clean_boxes(raw) -> List[Dict[str, Any]]:
@@ -149,6 +157,13 @@ def _clean_boxes(raw) -> List[Dict[str, Any]]:
         if w * h < MIN_SCREEN_AREA:
             continue
         boxes.append({"label": str(b.get("label") or "").strip()[:80], "x": x, "y": y, "width": w, "height": h})
+    # Drop a box that mostly sits inside one already kept (the same screen reported twice, or a
+    # dialog/panel inside a screen): it would be reviewed twice and billed twice.
+    kept = []
+    for b in boxes:
+        if not any(_overlap_share(b, k) > 0.6 for k in kept):
+            kept.append(b)
+    boxes = kept
     if len(boxes) < 2:
         return []
     boxes = boxes[:MAX_FOUND_SCREENS]
@@ -217,11 +232,18 @@ def _shift_regions(finding: dict, mapping) -> dict:
     return f
 
 
-def _collect(flow_report: dict, flow_map, group_reports: List[dict], offsets: List[int]) -> List[dict]:
-    """All findings from all passes, screen indexes made global, each tagged with where it came from."""
+def _collect(flow_report: dict, flow_map, group_reports: List[dict], offsets: List[int],
+             sizes: Optional[List[int]] = None) -> List[dict]:
+    """All findings from all passes, screen indexes made global, each tagged with where it came from.
+    A group's index is kept inside that group's own screens (a pass that numbers from 1, or points
+    past its last screen, must not land on the next group's screen)."""
     items = []
+    sizes = sizes or [None] * len(offsets)
+
+    def _gmap(o, s):
+        return lambda i: o + (min(max(i, 0), s - 1) if s else max(i, 0))
     sources = [(flow_report, flow_map, "flow")] + [
-        (rep, (lambda i, o=o: i + o), f"group{n + 1}") for n, (rep, o) in enumerate(zip(group_reports, offsets))]
+        (rep, _gmap(o, s), f"group{n + 1}") for n, (rep, o, s) in enumerate(zip(group_reports, offsets, sizes))]
     for rep, mapping, src in sources:
         if not isinstance(rep, dict):
             continue
@@ -285,7 +307,7 @@ def find_duplicates(analyzer, items: List[dict]) -> Tuple[List[List[int]], Optio
         model = getattr(analyzer, "helper_model", analyzer.model)
         resp = analyzer._create_message(
             model=model,
-            max_tokens=4000,
+            max_tokens=16000,   # room for the model's thinking as well as the answer
             system="You find duplicate findings in usability reviews. Answer only with the report_duplicates tool.",
             tools=[_MERGE_TOOL],
             tool_choice={"type": "tool", "name": "report_duplicates"},
@@ -322,7 +344,7 @@ def _exact_repeats(items: List[dict]) -> List[List[int]]:
     by_key: Dict[tuple, List[int]] = {}
     for i, it in enumerate(items):
         f = it["finding"]
-        key = ((f.get("trap_name") or "").strip().lower(), (f.get("headline") or "").strip().lower())
+        key = (str(f.get("trap_name") or "").strip().lower(), str(f.get("headline") or "").strip().lower())
         by_key.setdefault(key, []).append(i)
     return [ids for ids in by_key.values() if len(ids) >= 2]
 
@@ -369,12 +391,12 @@ def _nz(s) -> str:
 
 
 def merge_reports(analyzer, flow_report: dict, flow_map, group_reports: List[dict],
-                  offsets: List[int]) -> Tuple[dict, Optional[dict]]:
+                  offsets: List[int], sizes: Optional[List[int]] = None) -> Tuple[dict, Optional[dict]]:
     """One report from the whole-flow pass and the close-look passes. Returns (report, usage of the
     duplicate check). The whole-flow pass supplies the summary (it is the only pass that saw the
     whole flow); findings come from every pass with repeats merged; positives and issue groups are
     pooled; a trap counts as checked-and-not-found only if no pass found it."""
-    items = _collect(flow_report, flow_map, group_reports, offsets)
+    items = _collect(flow_report, flow_map, group_reports, offsets, sizes)
     dup_sets, usage = find_duplicates(analyzer, items)
     lists = combine(items, dup_sets)
 
@@ -398,6 +420,17 @@ def merge_reports(analyzer, flow_report: dict, flow_map, group_reports: List[dic
         if isinstance(g, list):
             ig += [x for x in g if isinstance(x, dict)]
     report["issue_groups"] = ig
+
+    # Items flagged for human review: pool from every pass, exact repeats dropped.
+    fl, fseen = [], set()
+    for rep in [flow_report] + list(group_reports):
+        for x in (rep or {}).get("flagged_for_human_review") or []:
+            k = json.dumps(x, sort_keys=True, default=str)
+            if k not in fseen:
+                fseen.add(k)
+                fl.append(x)
+    if fl or "flagged_for_human_review" in flow_report:
+        report["flagged_for_human_review"] = fl
 
     # Coverage: a trap any pass found is no longer "checked, not found".
     found = {_nz(f.get("trap_name")) for k in ISSUE_LISTS for f in lists[k] if isinstance(f, dict)}

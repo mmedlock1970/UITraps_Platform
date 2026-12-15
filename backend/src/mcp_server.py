@@ -199,6 +199,29 @@ def _image_suffix(b64: str) -> tuple[str, str]:
     return b64, ".png"
 
 
+def _as_png_or_jpeg(path: str) -> str:
+    """Make sure a saved screenshot really is PNG or JPEG with the matching name: WebP, GIF and
+    other formats (or a JPEG sent without a data-URI prefix) are rewritten, so the analyzer never
+    sends an image under the wrong media type. Unreadable files are left for the analyzer to report."""
+    try:
+        from PIL import Image
+        with Image.open(path) as img:
+            fmt = (img.format or "").upper()
+            if fmt == "PNG" and path.lower().endswith(".png"):
+                return path
+            if fmt == "JPEG" and path.lower().endswith((".jpg", ".jpeg")):
+                return path
+            new_path = os.path.splitext(path)[0] + "_conv.png"
+            img.convert("RGBA" if img.mode in ("RGBA", "LA", "P") else "RGB").save(new_path, format="PNG")
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return new_path
+    except Exception:
+        return path
+
+
 # ── Tools ─────────────────────────────────────────────────────────────────────
 
 @_keyed_tool
@@ -238,7 +261,7 @@ def analyze_screenshots(
     try:
         for b64 in images_base64:
             cleaned, suffix = _image_suffix(b64)
-            tmp_paths.append(_b64_to_temp(cleaned, suffix))
+            tmp_paths.append(_as_png_or_jpeg(_b64_to_temp(cleaned, suffix)))
 
         from .credits import screens_for_image_path
         screens = sum(screens_for_image_path(p) for p in tmp_paths)
@@ -517,6 +540,8 @@ def analyze_video(
 # A daily cap (MCP_QA_DAILY_CAP, default 100) stops bulk extraction by many small questions.
 
 _QA_AUDIT_TYPE = "mcp_question"
+_QA_MAX_HISTORY_MESSAGE_CHARS = 4000
+_QA_MAX_HISTORY_CHARS = 20000
 _qa_chat_service = None
 
 
@@ -615,14 +640,22 @@ def ask_about_traps(question: str, conversation_history: "list[dict] | None" = N
     service = _get_qa_chat_service()
     if service is None:
         return {"error": "The question service is not configured."}
-    history = [m for m in (conversation_history or [])
+    history = [{"role": m["role"], "content": m["content"][:_QA_MAX_HISTORY_MESSAGE_CHARS]}
+               for m in (conversation_history or [])
                if isinstance(m, dict) and m.get("role") in ("user", "assistant")
-               and isinstance(m.get("content"), str)][-20:]
+               and isinstance(m.get("content"), str) and m["content"].strip()][-20:]
+    # Keep the most recent messages within a total size, so a huge pasted history can't make every
+    # question expensive to answer.
+    while history and sum(len(h["content"]) for h in history) > _QA_MAX_HISTORY_CHARS:
+        history.pop(0)
     try:
         result = service.handle_chat(question, history)
     except Exception as e:
         logger.error("ask_about_traps error: %s", e)
         return {"error": "Sorry, the question could not be answered just now. You were not charged."}
+    if result.get("degraded"):
+        # Nothing usable came back: neither counted nor charged.
+        return {"error": f"{result.get('response') or 'No answer was produced.'} You were not charged."}
 
     # Success: record the question (this is what the daily count reads), then charge if due.
     if user_id is not None:

@@ -26,6 +26,12 @@ from src.database import APIKey, McpOAuthGrant, McpSubscriber, UserSubscription
 from src.mcp_context import mcp_api_key
 
 
+@pytest.fixture(autouse=True)
+def _billing_on(monkeypatch):
+    """These tests check charging; a developer-mode server never charges (billing.is_exempt)."""
+    monkeypatch.setenv("DEV_MODE", "false")
+
+
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
@@ -326,16 +332,50 @@ def test_charge_after_success_takes_what_is_left_never_more(db, monkeypatch):
 # ── Chat: 1 credit per 1-10 turns, from the first turn ─────────────────────────
 
 def test_chat_credits_due_turns_away_when_owed_and_empty(monkeypatch):
+    """Questions are counted on our server per subscriber per day, not from the browser's history."""
     monkeypatch.setenv("DEV_MODE", "false")
     monkeypatch.setattr(billing, "is_exempt", lambda uid: False)
     monkeypatch.setattr(app_module, "Session", _NoDbSession)
     monkeypatch.setattr(billing, "precheck", lambda s, uid, n: (False, 0, "You're out of credits"))
-    ten_turns = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}] * 10   # 10 turns so far
-    assert app_module._chat_credits_due("106", ten_turns[:18]) == 0     # 10th turn: covered by turn 1's credit
+    asked = {"n": 9}
+    monkeypatch.setattr(app_module, "_website_questions_today", lambda uid: asked["n"])
+    assert app_module._chat_credits_due("106", []) == 0                  # 10th question: covered
+    asked["n"] = 10
     with pytest.raises(HTTPException) as ei:
-        app_module._chat_credits_due("106", [])                         # 1st turn: 1 credit
+        app_module._chat_credits_due("106", [{"role": "user", "content": "q"}])   # 11th: 1 credit
     assert ei.value.status_code == 402
-    with pytest.raises(HTTPException) as ei:
-        app_module._chat_credits_due("106", ten_turns)                  # 11th turn: 1 credit
-    assert ei.value.status_code == 402
-    assert app_module._chat_credits_due(None, ten_turns) == 0           # not a subscriber
+    asked["n"] = 0
+    with pytest.raises(HTTPException):
+        app_module._chat_credits_due("106", [])                          # 1st of the day: 1 credit
+    assert app_module._chat_credits_due(None, []) == 0                   # not a subscriber
+
+
+def test_question_count_ignores_trimmed_browser_history(monkeypatch):
+    """The browser sends only the last 10 messages; the 11th question must still be charged."""
+    monkeypatch.setenv("DEV_MODE", "false")
+    monkeypatch.setattr(billing, "is_exempt", lambda uid: False)
+    monkeypatch.setattr(app_module, "_website_questions_today", lambda uid: 10)
+    monkeypatch.setattr(app_module, "Session", _NoDbSession)
+    monkeypatch.setattr(billing, "precheck", lambda s, uid, n: (True, 3, "ok"))
+    trimmed = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}] * 5
+    assert app_module._chat_credits_due("106", trimmed) == 1
+
+def test_website_questions_are_counted_in_the_database():
+    """_record_question + _website_questions_today round-trip through the audit log."""
+    import uuid
+    from sqlmodel import Session as _S, select as _sel
+    from src.database import APIKey as _K, AnalysisAudit as _A
+    uid = f"test-{uuid.uuid4().hex[:8]}"
+    try:
+        assert app_module._website_questions_today(uid) == 0
+        for _ in range(3):
+            app_module._record_question(uid, 0, "/api/chat")
+        assert app_module._website_questions_today(uid) == 3
+    finally:
+        with _S(app_module.engine) as s:
+            k = s.exec(_sel(_K).where(_K.key == billing.credit_key(uid))).first()
+            if k:
+                for a in s.exec(_sel(_A).where(_A.api_key_id == k.id)).all():
+                    s.delete(a)
+                s.delete(k)
+                s.commit()

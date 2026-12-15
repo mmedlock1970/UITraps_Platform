@@ -15,6 +15,12 @@ from src.database import UserSubscription
 from src.mcp_context import mcp_api_key
 
 
+@pytest.fixture(autouse=True)
+def _billing_on(monkeypatch):
+    """These tests check charging; a developer-mode server never charges (billing.is_exempt)."""
+    monkeypatch.setenv("DEV_MODE", "false")
+
+
 @pytest.fixture
 def engine(monkeypatch):
     eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -126,3 +132,27 @@ def test_history_is_cleaned_and_trimmed(engine, monkeypatch):
 def test_empty_question_refused(engine, monkeypatch):
     monkeypatch.setattr(mcp_server, "_qa_chat_service", _Chat())
     assert "error" in _ask("   ")
+
+
+
+def test_no_answer_is_not_charged_or_counted(engine, monkeypatch):
+    class _Blank(_Chat):
+        def handle_chat(self, message, history=None):
+            self.calls.append((message, history))
+            return {"response": "Sorry, I wasn't able to produce an answer to that.", "degraded": True}
+    monkeypatch.setattr(mcp_server, "_qa_chat_service", _Blank())
+    r = _ask()
+    assert "error" in r and "not charged" in r["error"]
+    assert _balance_used(engine) == 0
+    monkeypatch.setattr(mcp_server, "_qa_chat_service", _Chat())
+    assert _ask()["questions_today"] == 1
+
+
+def test_history_size_is_capped(engine, monkeypatch):
+    chat = _Chat()
+    monkeypatch.setattr(mcp_server, "_qa_chat_service", chat)
+    big = [{"role": "user", "content": "x" * 100_000}, {"role": "assistant", "content": "y" * 100_000}] * 10
+    _ask("q", big)
+    sent = chat.calls[-1][1]
+    assert all(len(m["content"]) <= 4000 for m in sent)
+    assert sum(len(m["content"]) for m in sent) <= 20000
