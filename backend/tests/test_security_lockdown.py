@@ -153,9 +153,6 @@ def test_no_key_mode_is_gone():
     assert MCP_AUTH_DISABLED is False
 
 
-def test_tenets_resource_returns_names_only_no_trap_rules():
-    res = asyncio.run(mcp.read_resource("uitraps://tenets"))
-    text = res.contents[0].content
-    assert "Understandable" in text and "Beautiful" in text
-    for leaked in ("Detection", "Remediation", "Boundary", "TRAP:"):
-        assert leaked not in text
+def test_connector_offers_no_resources():
+    """Nothing taken from the knowledge base, not even the tenet glosses (Steve, 2026-12-14)."""
+    assert asyncio.run(mcp.list_resources()) == []
