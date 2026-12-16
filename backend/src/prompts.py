@@ -5,6 +5,15 @@ Copyright © 2009-present UI Traps LLC. All Rights Reserved.
 PROPRIETARY & CONFIDENTIAL - UI Tenets & Traps Framework
 """
 import os
+
+
+def analysis_cache_control() -> dict:
+    """Cache marker for the analyzer's knowledge base + instructions: 1-hour TTL unless
+    ANALYSIS_CACHE_TTL=5m. An hour lets analyses that are minutes apart (different customers
+    included) reuse the stored knowledge base instead of each paying to store it again."""
+    if os.environ.get("ANALYSIS_CACHE_TTL", "1h").strip().lower() in ("5m", "5min", "default"):
+        return {"type": "ephemeral"}
+    return {"type": "ephemeral", "ttl": "1h"}
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
@@ -489,8 +498,8 @@ def build_system_prompt(
         _instruction = _build_self_serve_trap_instruction()
         if use_caching:
             return [
-                {"type": "text", "text": _kb_block, "cache_control": {"type": "ephemeral"}},
-                {"type": "text", "text": _instruction, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": _kb_block, "cache_control": analysis_cache_control()},
+                {"type": "text", "text": _instruction, "cache_control": analysis_cache_control()},
             ]
         return [{"type": "text", "text": f"{_kb_block}\n\n{_instruction}"}]
 
@@ -543,12 +552,12 @@ def build_system_prompt(
             {
                 "type": "text",
                 "text": full_system_prompt,
-                "cache_control": {"type": "ephemeral"}
+                "cache_control": analysis_cache_control()
             },
             {
                 "type": "text",
                 "text": f"\n\n===== UI TENETS & TRAPS TRAINING CONTENT =====\n\n{training_content}",
-                "cache_control": {"type": "ephemeral"}
+                "cache_control": analysis_cache_control()
             }
         ]
         if extra_block_text:
@@ -1613,7 +1622,7 @@ def build_enrichment_system_prompt() -> list:
     return [
         {
             "type": "text",
-            "cache_control": {"type": "ephemeral"},
+            "cache_control": analysis_cache_control(),
             "text": """You are a senior UI analyst writing the final client report for a UI Tenets & Traps analysis.
 
 A detection pass has already identified which traps are present in the design.

@@ -145,7 +145,12 @@ def _usage_from_response(response, model: str):
     cr = getattr(u, "cache_read_input_tokens", 0) or 0
     cw = getattr(u, "cache_creation_input_tokens", 0) or 0
     pin, pout, pcw, pcr = _MODEL_PRICING.get(model, _MODEL_PRICING["claude-sonnet-5"])
-    cost = (inp * pin + out * pout + cw * pcw + cr * pcr) / 1_000_000
+    # 1-hour cache writes are billed at 2x input (5-minute writes at the 1.25x in the table).
+    cw_1h = getattr(getattr(u, "cache_creation", None), "ephemeral_1h_input_tokens", 0) or 0
+    if not isinstance(cw_1h, (int, float)):
+        cw_1h = 0
+    cw_1h = min(cw_1h, cw)
+    cost = (inp * pin + out * pout + (cw - cw_1h) * pcw + cw_1h * pin * 2 + cr * pcr) / 1_000_000
     return {"input": inp, "output": out, "cache_read": cr, "cache_creation": cw, "cost": cost}
 
 
@@ -179,6 +184,7 @@ try:
     from . import pack_generator
     from . import run_logger
     from . import screen_groups
+    from . import live_findings
 except ImportError:
     # Fallback for direct script execution
     from validators import validate_file_format, validate_context, is_figma_url
@@ -198,6 +204,7 @@ except ImportError:
     import pack_generator
     import run_logger
     import screen_groups
+    import live_findings
 
 
 class UITrapsAnalyzer:
@@ -442,19 +449,29 @@ class UITrapsAnalyzer:
             # Single-pass. The Thorough coverage option (the legacy tenet-parallel pipeline)
             # is deprecated and removed; `thorough_mode` is still accepted for API
             # compatibility but is ignored for every supported config.
-            report = self._pass1(
-                design_file=design_file,
-                user_context=user_context,
-                timeout=timeout,
-                kb_version=kb_version,
-                verbosity=verbosity,
-                pass1_model=pass1_model,
-                chat_context=chat_context,
-                page_context=page_context,
-                preloaded_images=preloaded_images,
-                report_style=report_style,
-                profile=profile,
-            )
+            # The single pass is the whole analysis: it feeds live findings directly.
+            _live_id = live_findings.CURRENT_ID.get()
+            _live_tok = None
+            if _live_id:
+                live_findings.set_screens(_live_id, len(_design_files))
+                _live_tok = live_findings.LIVE_TARGET.set((_live_id, 0))
+            try:
+                report = self._pass1(
+                    design_file=design_file,
+                    user_context=user_context,
+                    timeout=timeout,
+                    kb_version=kb_version,
+                    verbosity=verbosity,
+                    pass1_model=pass1_model,
+                    chat_context=chat_context,
+                    page_context=page_context,
+                    preloaded_images=preloaded_images,
+                    report_style=report_style,
+                    profile=profile,
+                )
+            finally:
+                if _live_tok is not None:
+                    live_findings.LIVE_TARGET.reset(_live_tok)
 
         report["_design_file"] = design_file
         report["_design_files"] = _design_files
@@ -682,6 +699,8 @@ class UITrapsAnalyzer:
         # knowledge base (the large, cached part of every pass's prompt) is cached, so they read it
         # from the cache instead of each writing it again (~4x cheaper on that part).
         started = threading.Event()
+        _live_id = live_findings.CURRENT_ID.get()
+        live_findings.set_screens(_live_id, n)
 
         def _flow():
             _CALL_STARTED.set(started)
@@ -705,6 +724,9 @@ class UITrapsAnalyzer:
             a, b = rng
             blocks = build_multi_screen_blocks(images[a:b], labels=(labels[a:b] if labels else None),
                                                part_of=(a + 1, b, n))
+            # Close looks feed live findings (screen numbers shifted to the whole flow's).
+            if _live_id:
+                live_findings.LIVE_TARGET.set((_live_id, a))
             return self._pass1(design_file=screens[a], preloaded_images=blocks, **common)
 
         ex = ThreadPoolExecutor(max_workers=1 + min(len(groups), screen_groups.MAX_PARALLEL_PASSES))
@@ -740,6 +762,7 @@ class UITrapsAnalyzer:
         # Whole-flow findings point at artifact i → its copy after the screens in the crop list.
         flow_map = ((lambda i: n + min(max(i, 0), len(artifacts) - 1)) if artifacts
                     else (lambda i: min(max(i, 0), n - 1)))
+        live_findings.set_phase(_live_id, "merging")
         merged, merge_usage = screen_groups.merge_reports(
             self, flow_rep, flow_map, group_reps, [g[0] for g in groups], [g[1] - g[0] for g in groups])
         merged["_usage_last"] = _sum_usage(*usages, merge_usage)
@@ -990,7 +1013,30 @@ class UITrapsAnalyzer:
                 if _streamable:
                     with _cm as _s:
                         _started = _CALL_STARTED.get()
-                        if _started is not None:
+                        _live = live_findings.LIVE_TARGET.get()
+                        if _live is not None:
+                            # Live findings (src/live_findings.py): read the answer as it is
+                            # written and record each finding as soon as it is complete. Display
+                            # only — the final message (and the report) is unchanged.
+                            _pid, _offset = _live
+                            _parser = None
+                            for _event in _s:
+                                if _started is not None and not _started.is_set():
+                                    _started.set()
+                                try:
+                                    _et = getattr(_event, "type", None)
+                                    if _et == "content_block_start":
+                                        _blk = getattr(_event, "content_block", None)
+                                        _parser = (live_findings.FindingsStreamParser()
+                                                   if getattr(_blk, "type", None) == "tool_use" else None)
+                                    elif _et == "content_block_delta" and _parser is not None:
+                                        _d = getattr(_event, "delta", None)
+                                        if getattr(_d, "type", None) == "input_json_delta":
+                                            for _bucket, _item in _parser.feed(getattr(_d, "partial_json", "") or ""):
+                                                live_findings.add_finding(_pid, _bucket, _item, _offset)
+                                except Exception:
+                                    _parser = None   # never let the preview affect the analysis
+                        elif _started is not None:
                             for _event in _s:      # first event = the prompt has been read
                                 break
                             _started.set()

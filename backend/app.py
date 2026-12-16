@@ -27,7 +27,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv()  # Load .env file before other imports
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends, Request
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, HTMLResponse
 from pydantic import BaseModel
@@ -50,6 +50,7 @@ from src.formatters import format_report_as_html, get_report_statistics
 from src.web_crawler import WebCrawler
 from src.site_analyzer import SiteAnalyzer
 from src.pdf_analyzer import PdfAnalyzer, is_pymupdf_available
+from src import live_findings
 
 # Database persistence for usage tracking
 from sqlmodel import Session, select
@@ -1378,7 +1379,9 @@ async def get_capabilities():
         "max_pdf_size_mb": 50,
         "supported_image_types": ["image/png", "image/jpeg"],
         "supported_video_types": ["video/mp4", "video/quicktime", "video/webm"],
-        "supported_document_types": ["application/pdf"]
+        "supported_document_types": ["application/pdf"],
+        # Live findings while an analysis runs: "on" (everyone), "test" (only ?live=1), "off".
+        "live_findings": live_findings.mode(),
     }
 
 
@@ -2638,6 +2641,46 @@ async def _measure_upload_screens(files) -> int:
     return max(1, total)
 
 
+def _track_live_findings(fn):
+    """Live findings (src/live_findings.py): when the browser sends a progress_id, record the
+    analysis's findings as they're written so GET /api/live/{id} can show them. The response of
+    /api/ask is unchanged; without a progress_id (or with LIVE_FINDINGS=off) nothing happens."""
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        pid = kwargs.get("progress_id")
+        user = kwargs.get("user") or {}
+        uid = str(user.get("id") or user.get("userId", "")) or None
+        if not (pid and live_findings.start(pid, uid)):
+            return await fn(*args, **kwargs)
+        token = live_findings.CURRENT_ID.set(pid)
+        try:
+            result = await fn(*args, **kwargs)
+        except BaseException:
+            live_findings.set_phase(pid, "failed")
+            raise
+        finally:
+            live_findings.CURRENT_ID.reset(token)
+        failed = isinstance(result, dict) and result.get("error") and not result.get("report_html")
+        live_findings.set_phase(pid, "failed" if failed else "done")
+        return result
+    return wrapper
+
+
+@app.get("/api/live/{progress_id}")
+async def live_progress(progress_id: str, authorization: Optional[str] = Header(None)):
+    """Findings recorded so far for a running analysis (see _track_live_findings). Only the
+    signed-in subscriber who started it can read it; the id itself is random and unguessable."""
+    snap = live_findings.snapshot(progress_id) if live_findings.valid_id(progress_id) else None
+    if snap is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    if snap["user_id"] and not _dev_mode_enabled():
+        tok = (authorization or "")[7:].strip() if (authorization or "").startswith("Bearer ") else ""
+        if not tok or str(verify_wordpress_token(tok) or "") != snap["user_id"]:
+            raise HTTPException(status_code=404, detail="Not found")
+    snap.pop("user_id", None)
+    return snap
+
+
 def _refund_ask_on_failure(fn):
     """Charge only for work that succeeds. /api/ask takes the credits it can measure before it runs
     (so two tabs can't both spend the last one); if the request fails it gives them back. When the
@@ -2688,6 +2731,7 @@ def _refund_ask_on_failure(fn):
 
 @app.post("/api/ask", response_model=UnifiedAskResponse)
 @_refund_ask_on_failure
+@_track_live_findings
 async def unified_ask(
     user: dict = Depends(get_current_user),
     message: Optional[str] = Form(None),
@@ -2717,6 +2761,7 @@ async def unified_ask(
     input_type: Optional[str] = Form(None),
     flow_mode: Optional[str] = Form(None),
     figma_url: Optional[str] = Form(None),
+    progress_id: Optional[str] = Form(None),
 ):
     """
     Unified endpoint: auto-routes to analysis, chat, or hybrid based on input.

@@ -10,6 +10,7 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useAuth } from './hooks/useAuth';
 import { useUnifiedInput } from './hooks/useUnifiedInput';
 import { useElapsedTime } from './hooks/useElapsedTime';
+import { useLiveFindings } from './hooks/useLiveFindings';
 import { AnalyzerForm, FormSubmitPayload } from './components/AnalyzerForm';
 import { ConversationPanel } from './components/ConversationPanel';
 import { UnifiedInput } from './components/UnifiedInput';
@@ -366,6 +367,7 @@ export const App: React.FC = () => {
     return false;
   });
   const effectiveToken = auth.token || (devMode ? 'dev-mode' : '');
+  const liveFindings = useLiveFindings(apiEndpoint, effectiveToken);
 
   // Load the analyses-remaining counters for the upper-right panel. Skipped for the
   // ?monthly=/?purchased= preview overrides and in dev-mode; re-fetched after each completed analysis.
@@ -477,6 +479,7 @@ export const App: React.FC = () => {
     try {
       const inputFiles = files.length > 0 ? files : [];
       const imageTimeout = Math.min(360000 + (files.length || 1) * 120000, 1800000);
+      const progressId = liveFindings.begin();
 
       const result = await unifiedAsk({
         apiEndpoint,
@@ -485,6 +488,7 @@ export const App: React.FC = () => {
         context,
         kbVersion: context?.kb_version,
         timeout: imageTimeout,
+        progressId,
       });
 
       formElapsed.stop();
@@ -506,10 +510,11 @@ export const App: React.FC = () => {
       formElapsed.stop();
       setFormError(err instanceof Error ? err.message : 'An unexpected error occurred.');
     } finally {
+      liveFindings.end();
       setFormAnalysisPhase('idle');
       formElapsed.reset();
     }
-  }, [apiEndpoint, effectiveToken, formElapsed, handleAnalysisComplete]);
+  }, [apiEndpoint, effectiveToken, formElapsed, handleAnalysisComplete, liveFindings]);
 
   const handleStartTaskCapture = useCallback((initialTaskName: string) => {
     setTaskName(initialTaskName);
@@ -813,12 +818,18 @@ export const App: React.FC = () => {
         <div style={{ display: view === 'form' ? 'contents' : 'none' }}>
           <>
             {isFormAnalyzing && (
-              <div className={styles.overlayContainer} style={isEmbedded ? { minHeight: '500px' } : undefined}>
+              <div className={styles.overlayContainer} style={{
+                ...(isEmbedded ? { minHeight: '500px' } : {}),
+                // A growing list of live findings: start at the top (centering would push the
+                // top out of reach) and scroll when it outgrows the window.
+                ...(liveFindings.live ? { alignItems: 'flex-start', ...(isEmbedded ? {} : { overflowY: 'auto' as const }) } : {}),
+              }}>
                 <AnalysisProgress
                   elapsedTime={formElapsed.elapsedTime}
-                  onCancel={() => { setFormAnalysisPhase('idle'); formElapsed.reset(); }}
+                  onCancel={() => { liveFindings.end(); setFormAnalysisPhase('idle'); formElapsed.reset(); }}
                   inputType={formFileCount > 1 ? 'multi_image' : 'single_image'}
                   fileCount={formFileCount}
+                  live={liveFindings.live}
                 />
               </div>
             )}

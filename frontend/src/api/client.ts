@@ -4,6 +4,7 @@ import {
   KbVersion,
   EstimateResponse,
   CapabilitiesResponse,
+  LiveSnapshot,
   ChatApiResponse,
   UnifiedAskResponse,
   FigmaEstimateResponse,
@@ -269,6 +270,18 @@ export async function getEstimate(options: EstimateOptions): Promise<EstimateRes
   }
 }
 
+/** Findings recorded so far for a running analysis; null when there's nothing (yet). */
+export async function getLiveFindings(
+  apiEndpoint: string, token: string, progressId: string, signal?: AbortSignal,
+): Promise<LiveSnapshot | null> {
+  const response = await fetch(`${apiEndpoint}/api/live/${encodeURIComponent(progressId)}`, {
+    headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+    signal,
+  });
+  if (!response.ok) return null;
+  return (await response.json()) as LiveSnapshot;
+}
+
 export async function getCapabilities(apiEndpoint: string): Promise<CapabilitiesResponse> {
   const response = await fetch(`${apiEndpoint}/capabilities`);
 
@@ -425,6 +438,8 @@ export interface UnifiedAskOptions {
   kbVersion?: KbVersion;
   signal?: AbortSignal;
   timeout?: number;
+  /** Random id that lets the page poll live findings while this analysis runs. */
+  progressId?: string;
 }
 
 export async function unifiedAsk(options: UnifiedAskOptions): Promise<UnifiedAskResponse> {
@@ -469,6 +484,7 @@ export async function unifiedAsk(options: UnifiedAskOptions): Promise<UnifiedAsk
   if (conversationHistory) formData.append('conversation_history', conversationHistory);
   if (chatContext) formData.append('chat_context', chatContext);
   if (kbVersion) formData.append('kb_version', kbVersion);
+  if (options.progressId) formData.append('progress_id', options.progressId);
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeout);

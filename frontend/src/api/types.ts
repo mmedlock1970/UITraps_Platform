@@ -208,6 +208,8 @@ export interface CapabilitiesResponse {
   supported_image_types: string[];
   supported_video_types: string[];
   supported_document_types: string[];
+  /** Live findings while an analysis runs: everyone ("on"), only ?live=1 ("test"), or "off". */
+  live_findings?: 'on' | 'test' | 'off';
 }
 
 // PDF Analysis Types
@@ -379,6 +381,22 @@ export interface AnalysisProgressProps {
   fileCount?: number;
   estimatedTime?: TimeEstimate;
   isComplete?: boolean;
+  /** Findings found so far while the analysis runs (live findings); omitted = not shown. */
+  live?: LiveSnapshot | null;
+}
+
+/** One finding shown while an analysis runs (GET /api/live/{id}). */
+export interface LiveFinding {
+  severity: 'critical' | 'moderate' | 'minor';
+  trap_name: string;
+  headline: string;
+  screen_index: number | null;
+}
+
+export interface LiveSnapshot {
+  phase: 'analyzing' | 'merging' | 'done' | 'failed';
+  screens_total: number | null;
+  findings: LiveFinding[];
 }
 
 /** Union type for all estimate responses */

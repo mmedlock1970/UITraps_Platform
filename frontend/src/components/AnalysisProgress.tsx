@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { AnalysisProgressProps, InputType, TimeEstimate } from '../api/types';
+import { AnalysisProgressProps, InputType, LiveSnapshot, TimeEstimate } from '../api/types';
 import { formatElapsedTime } from '../hooks/useElapsedTime';
 import styles from './AnalysisProgress.module.css';
 
@@ -109,6 +109,39 @@ function getExtendedWaitThreshold(inputType?: InputType): number {
   }
 }
 
+const SEVERITY_LABEL: Record<string, string> = { critical: 'Critical', moderate: 'Moderate', minor: 'Minor' };
+
+/** Findings found so far, newest first (live findings). */
+const LiveFindingsList: React.FC<{ live: LiveSnapshot }> = ({ live }) => {
+  const findings = [...live.findings].reverse();
+  const multi = (live.screens_total ?? 0) > 1;
+  return (
+    <section className={styles.live} aria-live="polite">
+      <h4 className={styles.liveTitle}>
+        {findings.length === 0 ? 'Findings will appear here as they\u2019re found'
+          : `${findings.length} ${findings.length === 1 ? 'finding' : 'findings'} so far`}
+      </h4>
+      {findings.length > 0 && (
+        <ul className={styles.liveList}>
+          {findings.map((f, i) => (
+            <li key={`${f.trap_name}-${f.headline}`} className={`${styles.liveItem} ${i === 0 ? styles.liveNew : ''}`}>
+              <div className={styles.liveMeta}>
+                <span className={`${styles.sev} ${styles[`sev_${f.severity}`] ?? ''}`}>{SEVERITY_LABEL[f.severity] ?? f.severity}</span>
+                <span className={styles.liveTrap}>{f.trap_name}</span>
+                {multi && f.screen_index !== null && <span className={styles.liveScreen}>Screen {f.screen_index + 1}</span>}
+              </div>
+              <p className={styles.liveHeadline}>{f.headline}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className={styles.liveNote}>
+        A preview: the full report also looks across the whole design, so it may merge, add or adjust findings.
+      </p>
+    </section>
+  );
+};
+
 export const AnalysisProgress: React.FC<AnalysisProgressProps> = ({
   elapsedTime,
   onCancel,
@@ -116,6 +149,7 @@ export const AnalysisProgress: React.FC<AnalysisProgressProps> = ({
   fileCount,
   estimatedTime,
   isComplete,
+  live,
 }) => {
   const phases = useMemo(() => getPhases(inputType), [inputType]);
   const currentPhase = useMemo(() => getCurrentPhase(elapsedTime, phases), [elapsedTime, phases]);
@@ -160,7 +194,9 @@ export const AnalysisProgress: React.FC<AnalysisProgressProps> = ({
         />
       </div>
 
-      <p className={styles.phaseLabel}>{currentPhase.label}</p>
+      <p className={styles.phaseLabel}>
+        {live?.phase === 'merging' ? 'Looking across the whole design and writing the report...' : currentPhase.label}
+      </p>
 
       <p className={styles.helpText}>
         {helpText}
@@ -171,6 +207,8 @@ export const AnalysisProgress: React.FC<AnalysisProgressProps> = ({
           Taking longer than usual. Complex designs may require additional processing time.
         </p>
       )}
+
+      {live && <LiveFindingsList live={live} />}
 
       {onCancel && (
         <button
