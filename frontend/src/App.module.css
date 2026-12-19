@@ -382,6 +382,42 @@
 
 
 /* ── Chat Assistant start screen (Steve, 2026-12-19) ── */
+/* Chat page top bar: "+ New Chat" and "History" pills at the right, no tabs and no line. */
+.chatTopBar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  margin: 0 40px;
+  padding: 8px 0 4px;
+  flex-shrink: 0;
+}
+
+.chatTopBtn {
+  padding: 8px 22px;
+  border: 1px solid var(--uitraps-border);
+  border-radius: 999px;
+  background: var(--uitraps-bg);
+  color: var(--uitraps-text);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.chatTopBtn:hover {
+  background: var(--uitraps-bg-secondary);
+}
+
+.chatTopBtn:focus-visible {
+  outline: 2px solid #5b6ee1;
+  outline-offset: 2px;
+}
+
+.chatTopBtnActive {
+  background: var(--uitraps-bg-secondary);
+  font-weight: 600;
+}
+
 .newChatBtn {
   margin-left: auto;
   padding: 6px 14px;

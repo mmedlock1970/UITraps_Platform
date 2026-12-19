@@ -776,6 +776,8 @@ export const App: React.FC = () => {
   // ── Form + Chat views — single tree so header/tabs never unmount ──
   const isFormAnalyzing = view === 'form' && formAnalysisPhase === 'analyzing';
   const isEmpty = unified.messages.length === 0 && !unified.isLoading;
+  // The Chat Assistant page (?mode=ask): its own top bar instead of tabs.
+  const chatPage = tabs.length === 2 && tabs[0] === 'chat' && tabs[1] === 'pastchats';
 
   // A viewed report belongs to the "Analyze a design" tab, so it stays highlighted while the
   // report shows. Clicking that tab returns to the current report (or the form if none).
@@ -802,7 +804,25 @@ export const App: React.FC = () => {
       <div className={`uitraps-platform ${styles.platform}`} data-theme={theme}>
         {/* Tab row — always visible (even while an analysis is running) so the mode's two tabs
             stay present. A single-view mode (or none) renders no tabs, just a separator line. */}
-        {showTabs && (
+        {/* Chat page: no tabs or line, just two buttons at the right. "+ New Chat" appears once a
+            chat has begun (or from History, to start one); "History" opens past chats. */}
+        {chatPage && (
+          <div className={styles.chatTopBar}>
+            {(view === 'pastchats' || !isEmpty) && (
+              <button type="button" className={styles.chatTopBtn}
+                onClick={() => { unified.clearHistory(); setView('chat'); }}>
+                + New Chat
+              </button>
+            )}
+            <button type="button"
+              className={`${styles.chatTopBtn} ${view === 'pastchats' ? styles.chatTopBtnActive : ''}`}
+              aria-pressed={view === 'pastchats'}
+              onClick={() => setView('pastchats')}>
+              History
+            </button>
+          </div>
+        )}
+        {showTabs && !chatPage && (
           <div className={styles.tabRow}>
             {tabs.map((t) => (
               <button
@@ -828,7 +848,7 @@ export const App: React.FC = () => {
           </div>
         )}
         {/* Separator line when there is no tab row */}
-        {!showTabs && <div className={styles.topBorderLine} />}
+        {!showTabs && !chatPage && <div className={styles.topBorderLine} />}
         {/* Sub-action rows — hidden while an analysis is running */}
         {!isFormAnalyzing && (
           <>
