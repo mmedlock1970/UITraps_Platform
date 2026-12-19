@@ -21,6 +21,7 @@ import { PastAnalyses } from './components/PastAnalyses';
 import { PastChats } from './components/PastChats';
 import { saveChat, getChat } from './api/chatApi';
 import { getUserUsage } from './api/usageApi';
+import { CreditTracker } from './components/CreditTracker';
 import { TaskCaptureScreen, CapturedStep } from './components/TaskCaptureScreen';
 import { saveAnalysis, StoredAnalysis, FormSnapshot } from './services/analysisHistory';
 import { ChatMessage, ReportStatistics, UsageInfo, UnifiedAskResponse, TimeEstimate, UserContext, isFigmaEstimate, isUrlEstimate, isFileEstimate, UnifiedEstimate } from './api/types';
@@ -530,6 +531,10 @@ export const App: React.FC = () => {
     onStartTaskCapture: handleStartTaskCapture,
     chatOnly: true,  // chat is Q&A only — analysis happens in the Trap Analyser tool
   });
+  // Questions use credits too: refresh the tracker when an answer finishes.
+  useEffect(() => {
+    if (!unified.isLoading && unified.messages.length > 0) refreshUsage();
+  }, [unified.isLoading]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Persist the current conversation after each completed exchange, so it shows under
   // "See past chats". Fire-and-forget. Runs in dev mode too — the backend maps the
@@ -758,6 +763,22 @@ export const App: React.FC = () => {
   // report shows. Clicking that tab returns to the current report (or the form if none).
   const activeTab: AppView = view === 'report' ? (reportFromHistory ? 'history' : 'form') : view;
 
+  // AI credits remaining, top right (Analyzer and Chat pages). Hidden until the numbers load.
+  const creditTracker = monthlyLeft != null && purchasedLeft != null
+    ? <CreditTracker monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} />
+    : null;
+
+  // ?mode=credits: the tracker alone, for the WordPress Connector page to embed in a small iframe.
+  if (_mode === 'credits') {
+    return (
+      <div className={`uitraps-viewport-wrapper ${styles.creditsOnly}`} data-theme={theme}>
+        {monthlyLeft != null && purchasedLeft != null && (
+          <CreditTracker monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} standalone />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className={`uitraps-viewport-wrapper ${styles.viewportWrapper}`} data-theme={theme}>
       <div className={`uitraps-platform ${styles.platform}`} data-theme={theme}>
@@ -775,8 +796,11 @@ export const App: React.FC = () => {
                 {TAB_LABELS[t]}
               </button>
             ))}
+            {creditTracker && <div className={styles.trackerSlot}>{creditTracker}</div>}
           </div>
         )}
+        {/* No tab row: the tracker still sits top right, above the separator line */}
+        {!showTabs && creditTracker && <div className={styles.trackerRow}>{creditTracker}</div>}
         {/* Separator line when there is no tab row */}
         {!showTabs && <div className={styles.topBorderLine} />}
         {/* Sub-action rows — hidden while an analysis is running */}
@@ -842,7 +866,7 @@ export const App: React.FC = () => {
                   </div>
                 </div>
               )}
-              <AnalyzerForm key={formKey} initialValues={prefillValues} onSubmit={handleFormSubmit} disabled={isFormAnalyzing} monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} apiEndpoint={apiEndpoint} token={effectiveToken} />
+              <AnalyzerForm key={formKey} initialValues={prefillValues} onSubmit={handleFormSubmit} disabled={isFormAnalyzing} apiEndpoint={apiEndpoint} token={effectiveToken} />
             </div>
           </>
         </div>

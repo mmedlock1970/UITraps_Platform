@@ -16,7 +16,7 @@ interface AnalyzerFormProps {
   onSubmit: (payload: FormSubmitPayload) => void;
   disabled?: boolean;
   initialValues?: FormSnapshot;
-  // Analyses-remaining counters, shown in the intro header's upper-right. Null until loaded.
+  // No longer shown here: the credit tracker sits top right of the page (CreditTracker in App).
   monthlyLeft?: number | null;
   purchasedLeft?: number | null;
   purchaseUrl?: string;
@@ -172,7 +172,7 @@ function parseTaskText(text: string): Array<{ name: string; description: string 
              .map(description => ({ name: '', description }));
 }
 
-export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled = false, initialValues, monthlyLeft, purchasedLeft, purchaseUrl, apiEndpoint, token }) => {
+export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled = false, initialValues, apiEndpoint, token }) => {
   const iv = initialValues;
 
   // Card 1 — Interface
@@ -434,30 +434,6 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
             Required fields
           </div>
         </div>
-        {monthlyLeft != null && purchasedLeft != null && (
-          <div className={styles.usagePanel}>
-            <span className={styles.usageHeading}>Credits Remaining</span>
-            <div className={styles.usageRow}>
-              <span className={styles.usageRowText}>
-                <span className={styles.usageRowLabel}>This month</span>
-                <span className={styles.usageRowSub}>resets monthly</span>
-              </span>
-              <span className={`${styles.usageNum} ${monthlyLeft <= 0 ? styles.usageNumZero : ''}`}>{monthlyLeft}</span>
-            </div>
-            <div className={styles.usageRow}>
-              <span className={styles.usageRowText}>
-                <span className={styles.usageRowLabel}>Purchased</span>
-                <span className={styles.usageRowSub}>never expires</span>
-              </span>
-              <span className={`${styles.usageNum} ${purchasedLeft <= 0 ? styles.usageNumZero : ''}`}>{purchasedLeft}</span>
-            </div>
-            {monthlyLeft <= 0 && purchasedLeft <= 0 && purchaseUrl && (
-              <a className={styles.usagePurchase} href={purchaseUrl} target="_top" rel="noopener">
-                Purchase more on your Account page →
-              </a>
-            )}
-          </div>
-        )}
       </div>
 
       {/* ── Card 1: The Interface ── */}
