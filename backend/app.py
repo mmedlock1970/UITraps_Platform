@@ -45,7 +45,7 @@ from src.estimator import (
 from src.video_processor import is_ffmpeg_available, VideoProcessor
 
 # Figma, Web Crawler, Site Analyzer, and PDF Analyzer
-from src.figma_analyzer import FigmaAnalyzer, FrameLinkRequired
+from src.figma_analyzer import FigmaAnalyzer, FrameLinkRequired, FigmaTokenExpired
 from src.formatters import format_report_as_html, get_report_statistics
 from src.web_crawler import WebCrawler
 from src.site_analyzer import SiteAnalyzer
@@ -718,6 +718,19 @@ class SiteAnalysisResponse(BaseModel):
 
 
 # --- Capability Checks ---
+
+# Shown when our own Figma access key has expired: the customer's file is fine, and they can still
+# get their analysis by exporting the frame as a PDF.
+FIGMA_UNAVAILABLE_MESSAGE = (
+    "We can't reach Figma right now (a problem on our side, not with your file or its sharing "
+    "settings). Please export the frame as a PDF or PNG and upload that instead, or try again later.")
+
+
+@app.exception_handler(FigmaTokenExpired)
+async def _figma_token_expired(request: Request, exc: FigmaTokenExpired):
+    logger.error("[figma] FIGMA_TOKEN rejected (%s): make a new Figma access token and set it in Railway", exc)
+    return JSONResponse(status_code=503, content={"detail": FIGMA_UNAVAILABLE_MESSAGE})
+
 
 def is_figma_available() -> bool:
     """Check if Figma API is configured."""
@@ -1910,6 +1923,8 @@ async def analyze_figma(
 
         except HTTPException:
             raise
+        except FigmaTokenExpired:
+            raise   # app-level handler: 503 with the "a problem on our side" message
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
@@ -3120,6 +3135,9 @@ async def unified_ask(
                 raise
             except FrameLinkRequired as _e:
                 raise HTTPException(status_code=400, detail=str(_e))
+            except FigmaTokenExpired as _e:
+                logger.error("[figma] FIGMA_TOKEN rejected (%s): make a new Figma access token and set it in Railway", _e)
+                raise HTTPException(status_code=503, detail=FIGMA_UNAVAILABLE_MESSAGE)
             except Exception as _e:
                 logger.error(f"Flow Figma analysis error: {_e}")
                 _err_str = str(_e)

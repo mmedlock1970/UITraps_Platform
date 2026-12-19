@@ -19,6 +19,24 @@ import re
 import base64
 import requests
 from typing import Dict, List, Optional, Tuple
+
+
+class FigmaTokenExpired(RuntimeError):
+    """Our own Figma access key (FIGMA_TOKEN) has expired or was revoked. Not the customer's fault:
+    Figma answers 401/403 "Token expired" / "Invalid token" for every file, shared or not."""
+
+
+def _raise_for_figma_status(response) -> None:
+    """raise_for_status, except that a dead access key raises FigmaTokenExpired, so it isn't
+    mistaken for "this file is private" (both come back as 403)."""
+    if response.status_code in (401, 403):
+        try:
+            err = str((response.json() or {}).get("err", ""))
+        except Exception:
+            err = response.text or ""
+        if response.status_code == 401 or "token" in err.lower():
+            raise FigmaTokenExpired(f"Figma rejected our access key: {err or response.status_code}")
+    response.raise_for_status()
 from pathlib import Path
 import json
 
@@ -142,11 +160,11 @@ class FigmaAnalyzer:
                     time_module.sleep(wait_time)
                     continue
 
-            response.raise_for_status()
+            _raise_for_figma_status(response)
             return response.json()
 
         # Should not reach here, but just in case
-        response.raise_for_status()
+        _raise_for_figma_status(response)
         return response.json()
 
     def get_all_frames(self, file_data: Dict) -> List[Dict]:
@@ -234,7 +252,7 @@ class FigmaAnalyzer:
                     time_module.sleep(wait_time)
                     continue
 
-            response.raise_for_status()
+            _raise_for_figma_status(response)
             break
 
         result = response.json()
@@ -335,7 +353,7 @@ class FigmaAnalyzer:
             if response.status_code == 429 and attempt < max_retries:
                 time_module.sleep((2 ** attempt) * 5)
                 continue
-            response.raise_for_status()
+            _raise_for_figma_status(response)
             break
         data = response.json()
         node = ((data.get("nodes") or {}).get(node_id) or {}).get("document")
