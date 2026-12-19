@@ -427,7 +427,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
       <div className={styles.intro}>
         <div className={styles.introLead}>
           <p className={styles.introSubtitle}>
-            Paste a screenshot or Figma frame URL and get a structured heuristic assessment.
+            Get a structured Trap Analysis report on up to 20 screens. Add one Figma frame or PDF that shows them all, or upload each screen as its own screenshot.
           </p>
           <div className={styles.requiredNote}>
             <span className={styles.requiredDot} />
