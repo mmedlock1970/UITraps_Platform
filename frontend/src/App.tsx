@@ -763,8 +763,7 @@ export const App: React.FC = () => {
   // report shows. Clicking that tab returns to the current report (or the form if none).
   const activeTab: AppView = view === 'report' ? (reportFromHistory ? 'history' : 'form') : view;
 
-  // AI credits remaining: top right of the Analyzer intro and the Chat page, under the tabs.
-  // Hidden until the numbers load.
+  // Remaining credits: right end of the tab row on the Analyzer and Chat pages. Hidden until loaded.
   const creditTracker = monthlyLeft != null && purchasedLeft != null
     ? <CreditTracker monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} />
     : null;
@@ -797,12 +796,8 @@ export const App: React.FC = () => {
                 {TAB_LABELS[t]}
               </button>
             ))}
-            {/* During a chat conversation: the slim credits line, right-justified in the tab row. */}
-            {view === 'chat' && !isEmpty && monthlyLeft != null && purchasedLeft != null && (
-              <div className={styles.compactTracker}>
-                <CreditTracker compact monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} />
-              </div>
-            )}
+            {/* Remaining credits, right-justified in the tab row, above the line. */}
+            {creditTracker && <div className={styles.compactTracker}>{creditTracker}</div>}
           </div>
         )}
         {/* Separator line when there is no tab row */}
@@ -870,7 +865,7 @@ export const App: React.FC = () => {
                   </div>
                 </div>
               )}
-              <AnalyzerForm key={formKey} initialValues={prefillValues} onSubmit={handleFormSubmit} disabled={isFormAnalyzing} apiEndpoint={apiEndpoint} token={effectiveToken} aside={creditTracker} />
+              <AnalyzerForm key={formKey} initialValues={prefillValues} onSubmit={handleFormSubmit} disabled={isFormAnalyzing} apiEndpoint={apiEndpoint} token={effectiveToken} />
             </div>
           </>
         </div>
@@ -905,7 +900,6 @@ export const App: React.FC = () => {
                 onSubmit={unified.submit}
               />
                 </div>
-                {creditTracker && <div className={styles.chatTracker}>{creditTracker}</div>}
               </div>
             </div>
           ) : (
