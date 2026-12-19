@@ -315,8 +315,9 @@
 }
 
 .compactTracker {
-  margin-right: auto;   /* slim credits line on the left, "Start new chat" on the right */
+  margin-left: auto;    /* right end of the tab row, above the line */
   min-width: 0;
+  padding: 6px 0;
 }
 
 .chatTracker {

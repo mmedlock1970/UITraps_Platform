@@ -797,6 +797,12 @@ export const App: React.FC = () => {
                 {TAB_LABELS[t]}
               </button>
             ))}
+            {/* During a chat conversation: the slim credits line, right-justified in the tab row. */}
+            {view === 'chat' && !isEmpty && monthlyLeft != null && purchasedLeft != null && (
+              <div className={styles.compactTracker}>
+                <CreditTracker compact monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} />
+              </div>
+            )}
           </div>
         )}
         {/* Separator line when there is no tab row */}
@@ -806,11 +812,6 @@ export const App: React.FC = () => {
           <>
             {view === 'chat' && !isEmpty && (
               <div className={styles.subTabActions}>
-                {monthlyLeft != null && purchasedLeft != null && (
-                  <div className={styles.compactTracker}>
-                    <CreditTracker compact monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} />
-                  </div>
-                )}
                 <button className={styles.reportBtn} onClick={() => unified.clearHistory()}>Start new chat</button>
               </div>
             )}
