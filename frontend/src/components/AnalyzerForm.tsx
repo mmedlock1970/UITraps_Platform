@@ -449,7 +449,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
 
       <div className={styles.intro}>
         <p className={styles.introSubtitle}>
-          Complete the form below to get a structured Trap Analysis report on a design of up to 20 screens. Add one Figma frame, PDF, PNG, etc. that includes multiple screens, or upload each screen as its own screenshot.
+          Complete the form below to get a structured analysis of up to 20 related screens. Add one Figma frame, PDF, PNG, etc. that includes a multiscreen flow, or upload a series of screens as individual screenshots.
         </p>
         {/* "Required fields" on the left; remaining credits on the right, just above the form. */}
         <div className={styles.introFoot}>
