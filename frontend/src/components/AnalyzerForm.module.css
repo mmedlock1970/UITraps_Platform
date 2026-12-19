@@ -948,6 +948,14 @@
   pointer-events: none;
 }
 
+.creditInfo {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--uitraps-text);
+  line-height: 1.5;
+  margin: 8px 0 0;
+}
+
 .fieldHintInline {
   font-size: 0.78rem;
   color: var(--color-text-muted, #8a8fa8);

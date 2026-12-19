@@ -277,7 +277,6 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
     return () => { cancelled = true; controller.abort(); };
   }, [files, figmaLink, apiEndpoint, token]);
   const hasDesign = files.length > 0 || /node-id=/.test(figmaLink);
-  const creditsLeft = monthlyLeft != null && purchasedLeft != null ? monthlyLeft + purchasedLeft : null;
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const creditLine = !hasDesign ? null
     : countingScreens
@@ -286,7 +285,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
       ? (creditEstimate.screens != null ? `${plural(creditEstimate.screens, 'screen')} found · `
           : creditEstimate.screenshots != null ? `${plural(creditEstimate.screenshots, 'screenshot')} · ` : '')
         + `This analysis will use ${creditEstimate.about ? 'about ' : ''}${plural(creditEstimate.credits, 'credit')}`
-        + (creditsLeft != null ? ` (you have ${creditsLeft} left).` : '.')
+        + '.'
       : 'This analysis uses 1 credit per 10 screens.';
 
   const toggleTenet = useCallback((tenet: string) => {
@@ -557,6 +556,8 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
             />
             {errors.upload && <p className={styles.fieldError}>{errors.upload}</p>}
             {uploadNotice && <p className={styles.fieldHint} role="status">{uploadNotice}</p>}
+            {/* Screens and credits, as soon as a design is added (balance shows top right). */}
+            {creditLine && <p className={styles.creditInfo} role="status" aria-live="polite">{creditLine}</p>}
             {(files.length > 0 || figmaLink.trim()) && (
               <div className={styles.inferredTypeStrip}>
                 <span className={styles.inferredTypeLabel}>
@@ -961,7 +962,6 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
         <div className={styles.submitText}>
           <h3>Ready to analyze.</h3>
           <p>Analysis times will vary from one to several minutes depending on the number of screens and tasks.</p>
-          {creditLine && <p className={styles.creditLine}>{creditLine}</p>}
         </div>
         <button type="submit" className={styles.btnSubmit} disabled={disabled}>
           Run Analysis
