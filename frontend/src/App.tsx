@@ -778,6 +778,10 @@ export const App: React.FC = () => {
   const isEmpty = unified.messages.length === 0 && !unified.isLoading;
   // The Chat Assistant page (?mode=ask): its own top bar instead of tabs.
   const chatPage = tabs.length === 2 && tabs[0] === 'chat' && tabs[1] === 'pastchats';
+  // Chat page: remaining credits, small, just above the right corner of the question box.
+  const chatCredits = chatPage && monthlyLeft != null && purchasedLeft != null
+    ? <CreditTracker monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} subtle />
+    : undefined;
   // The Trap Analyzer page (?mode=analyzer): a "History" button instead of tabs.
   const analyzerPage = tabs.length === 2 && tabs[0] === 'form' && tabs[1] === 'history';
 
@@ -960,6 +964,7 @@ export const App: React.FC = () => {
                 detectedMode={unified.detectedMode}
                 isLoading={unified.isLoading}
                 onSubmit={unified.submit}
+                aboveRight={chatCredits}
               />
                 <div className={styles.chatChips}>
                   {CHAT_SUGGESTIONS.map(q => (
@@ -998,6 +1003,7 @@ export const App: React.FC = () => {
                 detectedMode={unified.detectedMode}
                 isLoading={unified.isLoading}
                 onSubmit={unified.submit}
+                aboveRight={chatCredits}
               />
             </>
           )

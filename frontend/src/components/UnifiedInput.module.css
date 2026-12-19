@@ -390,3 +390,15 @@
 @media (max-width: 520px) {
   .heroHint { font-size: 12px; }
 }
+
+/* Remaining credits (or similar), right-aligned just above the question box. */
+.aboveRight {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+/* In a live chat, end at the text box's right edge (the send button, 44px + 8px gap, sits past it). */
+.container:not(.hero) .aboveRight {
+  padding-right: 52px;
+}

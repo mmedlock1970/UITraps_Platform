@@ -34,6 +34,8 @@ interface UnifiedInputProps {
   placeholder?: string;
   /** "hero": the Chat Assistant's start screen: one large card, text on top, attach and send below. */
   variant?: 'default' | 'hero';
+  /** Shown small at the right, just above the question box (e.g. remaining credits). */
+  aboveRight?: React.ReactNode;
 }
 
 // Accepted file types for analysis
@@ -81,6 +83,7 @@ export const UnifiedInput: React.FC<UnifiedInputProps> = ({
   centered = false,
   placeholder,
   variant = 'default',
+  aboveRight,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -144,6 +147,8 @@ export const UnifiedInput: React.FC<UnifiedInputProps> = ({
 
   return (
     <div className={`${styles.container} ${centered ? styles.centered : ''} ${variant === 'hero' ? styles.hero : ''}`}>
+      {aboveRight && <div className={styles.aboveRight}>{aboveRight}</div>}
+
       {/* File previews */}
       {files.length > 0 && (
         <div className={styles.filePreviews}>
