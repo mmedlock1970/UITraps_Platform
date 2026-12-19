@@ -9,6 +9,7 @@
 import React from 'react';
 import DOMPurify from 'dompurify';
 import ReactMarkdown, { type Components } from 'react-markdown';
+import { PURCHASE_CREDITS_URL } from '../links';
 import remarkGfm from 'remark-gfm';
 import { ChatMessage as ChatMessageType } from '../api/types';
 import { OptionsWidget } from './OptionsWidget';
@@ -36,7 +37,11 @@ function formatTime(date: Date): string {
 // Full markdown (headings, lists, tables, auto-linked URLs). react-markdown ignores raw HTML
 // in the text by default, so model output can't inject markup.
 const markdownComponents: Components = {
-  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+  // Our own account pages open in the whole window (the chat sits in an iframe on the site);
+  // anything else opens in a new tab.
+  a: ({ node: _node, ...props }) => (props.href ?? '').startsWith(PURCHASE_CREDITS_URL)
+    ? <a {...props} target="_top" />
+    : <a {...props} target="_blank" rel="noopener noreferrer" />,
 };
 
 export const ChatMessageComponent: React.FC<ChatMessageProps> = React.memo(({ message, onWidgetChoice }) => {

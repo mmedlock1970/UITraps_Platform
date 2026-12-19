@@ -8,6 +8,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { ChatMessage, MessageMode, OptionsWidgetChoice } from '../api/types';
 import { sendChatMessage, sendChatWithFiles } from '../api/client';
+import { PURCHASE_CREDITS_URL, LOW_CREDITS_AT } from '../links';
 
 interface UseChatOptions {
   apiEndpoint: string;
@@ -49,6 +50,8 @@ function newSessionId(): string {
 
 export function useChat(options: UseChatOptions): UseChatReturn {
   const { apiEndpoint, token, maxHistory = 10 } = options;
+  // Credits left when the chat last warned about them (once when low, once more at zero).
+  const warnedAtRef = useRef<number | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -75,7 +78,7 @@ export function useChat(options: UseChatOptions): UseChatReturn {
 
     // Build conversation history for API (last N messages)
     const history = messages
-      .filter(m => m.role === 'user' || (m.role === 'assistant' && !m.reportHtml))
+      .filter(m => !m.notice && (m.role === 'user' || (m.role === 'assistant' && !m.reportHtml)))
       .slice(-maxHistory)
       .map(m => ({ role: m.role, content: m.content }));
 
@@ -113,16 +116,38 @@ export function useChat(options: UseChatOptions): UseChatReturn {
         timestamp: new Date(),
       };
 
-      setMessages(prev => [...prev, assistantMessage]);
+      // Running low: say so in the chat, with a link to buy more (no counter on the chat page).
+      const left = response.credits_remaining;
+      const warned = warnedAtRef.current;
+      let lowNotice: ChatMessage | null = null;
+      if (typeof left === 'number' && left <= LOW_CREDITS_AT && (warned === null || (left === 0 && warned !== 0))) {
+        warnedAtRef.current = left;
+        lowNotice = {
+          id: generateId(),
+          role: 'assistant',
+          content: left === 0
+            ? `You've used all your AI credits. [Get more credits](${PURCHASE_CREDITS_URL}) to keep going.`
+            : `Heads up: you have ${left} AI credit${left === 1 ? '' : 's'} left. [Get more credits](${PURCHASE_CREDITS_URL})`,
+          mode: 'chat',
+          timestamp: new Date(),
+          notice: true,
+        };
+      }
+
+      setMessages(prev => (lowNotice ? [...prev, assistantMessage, lowNotice] : [...prev, assistantMessage]));
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to get response';
       setError(errorMessage);
+      const outOfCredits = (err as { status?: number })?.status === 402;
+      if (outOfCredits) warnedAtRef.current = 0;
 
       // Add error as assistant message so it's visible in chat
       const errorMsg: ChatMessage = {
         id: generateId(),
         role: 'assistant',
-        content: `Sorry, I encountered an error: ${errorMessage}`,
+        content: outOfCredits
+          ? `${errorMessage} [Get more credits](${PURCHASE_CREDITS_URL})`
+          : `Sorry, I encountered an error: ${errorMessage}`,
         mode: 'chat',
         timestamp: new Date(),
       };
@@ -192,6 +217,7 @@ export function useChat(options: UseChatOptions): UseChatReturn {
   }, []);
 
   const clearHistory = useCallback(() => {
+    warnedAtRef.current = null;
     setMessages([]);
     setError(null);
     setSessionId(newSessionId());

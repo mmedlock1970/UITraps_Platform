@@ -22,6 +22,7 @@ import { PastChats } from './components/PastChats';
 import { saveChat, getChat } from './api/chatApi';
 import { getUserUsage } from './api/usageApi';
 import { CreditTracker } from './components/CreditTracker';
+import { PURCHASE_CREDITS_URL } from './links';
 import { TaskCaptureScreen, CapturedStep } from './components/TaskCaptureScreen';
 import { saveAnalysis, StoredAnalysis, FormSnapshot } from './services/analysisHistory';
 import { ChatMessage, ReportStatistics, UsageInfo, UnifiedAskResponse, TimeEstimate, UserContext, isFigmaEstimate, isUrlEstimate, isFileEstimate, UnifiedEstimate } from './api/types';
@@ -196,7 +197,7 @@ export const App: React.FC = () => {
   const purchasedLeft: number | null = _params.has('purchased')
     ? Math.max(0, Number(_params.get('purchased')) || 0)
     : purchasedRemaining;
-  const purchaseUrl = 'https://staging12.uitraps.com/my-account/my-token-credits/';
+  const purchaseUrl = PURCHASE_CREDITS_URL;
   const [apiEndpoint] = useState(DEFAULT_API_ENDPOINT);
   const [view, setView] = useState<AppView>(() => {
     if (_mode && TAB_MODES[_mode]) return TAB_MODES[_mode][0];

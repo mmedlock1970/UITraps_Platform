@@ -410,7 +410,8 @@ export async function sendChatMessage(options: ChatOptions): Promise<ChatApiResp
     const data = await response.json();
 
     if (!response.ok) {
-      throw new Error(data.error || `HTTP ${response.status}`);
+      const detail = typeof data.detail === 'string' ? data.detail : undefined;
+      throw Object.assign(new Error(data.error || detail || `HTTP ${response.status}`), { status: response.status });
     }
 
     return data as ChatApiResponse;
@@ -457,7 +458,7 @@ export async function sendChatWithFiles(options: ChatWithFilesOptions): Promise<
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       const detail = typeof data.detail === 'string' ? data.detail : data.error;
-      throw new Error(detail || `HTTP ${response.status}`);
+      throw Object.assign(new Error(detail || `HTTP ${response.status}`), { status: response.status });
     }
     return data as ChatApiResponse;
   } catch (error) {

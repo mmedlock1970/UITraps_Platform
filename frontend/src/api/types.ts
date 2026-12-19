@@ -523,6 +523,8 @@ export interface ChatMessage {
   widgetChoices?: OptionsWidgetChoice[];
   /** Whether widget choices have been used (disables buttons after selection) */
   widgetUsed?: boolean;
+  /** A note from the app itself (e.g. low credits): shown, never sent to the AI as history. */
+  notice?: boolean;
 }
 
 export interface ChatApiResponse {
