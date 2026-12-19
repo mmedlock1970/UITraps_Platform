@@ -15,6 +15,8 @@
 
 .introLead {
   min-width: 0;
+  /* Line the intro up with the tab bar above (it sits 40px in; the form is 24px in). */
+  padding: 0 16px;
 }
 
 /* Analyses-remaining panel (upper-right of the intro header). */
@@ -129,7 +131,7 @@
   font-family: var(--uitraps-font-readable);
   font-size: 16px;
   color: var(--uitraps-text-secondary);
-  max-width: 520px;
+  max-width: none;   /* run across the page, as wide as the tab bar */
   line-height: 1.65;
   margin: 0;
 }
