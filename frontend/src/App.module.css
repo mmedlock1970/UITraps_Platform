@@ -314,6 +314,11 @@
   min-width: 0;
 }
 
+.compactTracker {
+  margin-right: auto;   /* slim credits line on the left, "Start new chat" on the right */
+  min-width: 0;
+}
+
 .chatTracker {
   flex-shrink: 0;
 }

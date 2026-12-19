@@ -13,9 +13,25 @@ interface CreditTrackerProps {
   purchaseUrl?: string;
   /** Standalone (its own iframe): no outer margins, fills the frame. */
   standalone?: boolean;
+  /** One slim line, for above a chat conversation. */
+  compact?: boolean;
 }
 
-export const CreditTracker: React.FC<CreditTrackerProps> = ({ monthlyLeft, purchasedLeft, purchaseUrl, standalone }) => (
+export const CreditTracker: React.FC<CreditTrackerProps> = ({ monthlyLeft, purchasedLeft, purchaseUrl, standalone, compact }) => compact ? (
+  <div className={styles.compact} aria-label="AI credits remaining">
+    <span className={styles.compactHeading}>AI credits</span>
+    <span className={styles.compactItem}>
+      Subscription <b className={styles.compactNum}>{monthlyLeft}</b>
+    </span>
+    <span className={styles.compactSep} aria-hidden="true" />
+    <span className={styles.compactItem}>
+      Purchased <b className={`${styles.compactNum} ${purchasedLeft <= 0 ? styles.numEmpty : ''}`}>{purchasedLeft}</b>
+    </span>
+    {purchaseUrl && (
+      <a className={styles.compactBuy} href={purchaseUrl} target="_top" rel="noopener">Purchase more</a>
+    )}
+  </div>
+) : (
   <div className={`${styles.wrap} ${standalone ? styles.standalone : ''}`}>
   <div className={styles.tracker} aria-label="AI credits remaining">
     <span className={styles.heading}>AI Credits Remaining</span>

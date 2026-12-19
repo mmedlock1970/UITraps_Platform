@@ -806,6 +806,11 @@ export const App: React.FC = () => {
           <>
             {view === 'chat' && !isEmpty && (
               <div className={styles.subTabActions}>
+                {monthlyLeft != null && purchasedLeft != null && (
+                  <div className={styles.compactTracker}>
+                    <CreditTracker compact monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} />
+                  </div>
+                )}
                 <button className={styles.reportBtn} onClick={() => unified.clearHistory()}>Start new chat</button>
               </div>
             )}

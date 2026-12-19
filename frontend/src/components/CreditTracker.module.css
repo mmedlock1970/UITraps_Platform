@@ -95,6 +95,62 @@
   color: #b8460f;
 }
 
+/* Compact: one slim line above a chat conversation. */
+.compact {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 14px;
+  border: 1px solid var(--uitraps-border);
+  border-radius: 999px;
+  background: var(--uitraps-bg-secondary);
+  font-size: 12.5px;
+  color: var(--uitraps-text-muted);
+  line-height: 1.3;
+}
+
+.compactHeading {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.compactItem {
+  white-space: nowrap;
+}
+
+.compactNum {
+  margin-left: 4px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--uitraps-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.compactNum.numEmpty {
+  color: #e05c1a;
+}
+
+.compactSep {
+  width: 1px;
+  height: 14px;
+  background: var(--uitraps-border);
+}
+
+.compactBuy {
+  color: #e05c1a;
+  font-size: 11.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.compactBuy:hover,
+.compactBuy:focus-visible {
+  color: #b8460f;
+}
+
 /* Narrow screens: full width under the intro text. */
 @media (max-width: 720px) {
   .wrap { align-self: stretch; align-items: stretch; }
