@@ -393,6 +393,11 @@
   flex-shrink: 0;
 }
 
+/* Analyzer: line the History button up with the form's right edge. */
+.analyzerTopBar {
+  margin: 0 24px;
+}
+
 .chatTopBtn {
   padding: 8px 22px;
   border: 1px solid var(--uitraps-border);

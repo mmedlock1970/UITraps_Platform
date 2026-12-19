@@ -778,6 +778,8 @@ export const App: React.FC = () => {
   const isEmpty = unified.messages.length === 0 && !unified.isLoading;
   // The Chat Assistant page (?mode=ask): its own top bar instead of tabs.
   const chatPage = tabs.length === 2 && tabs[0] === 'chat' && tabs[1] === 'pastchats';
+  // The Trap Analyzer page (?mode=analyzer): a "History" button instead of tabs.
+  const analyzerPage = tabs.length === 2 && tabs[0] === 'form' && tabs[1] === 'history';
 
   // A viewed report belongs to the "Analyze a design" tab, so it stays highlighted while the
   // report shows. Clicking that tab returns to the current report (or the form if none).
@@ -822,7 +824,24 @@ export const App: React.FC = () => {
             </button>
           </div>
         )}
-        {showTabs && !chatPage && (
+        {/* Analyzer page: no tabs or line. "History" opens past analyses; from there,
+            "Back to Analyzer" returns to the form (its fields are kept). */}
+        {analyzerPage && (
+          <div className={`${styles.chatTopBar} ${styles.analyzerTopBar}`}>
+            {view === 'history' && (
+              <button type="button" className={styles.chatTopBtn} onClick={() => setView('form')}>
+                Back to Analyzer
+              </button>
+            )}
+            <button type="button"
+              className={`${styles.chatTopBtn} ${view === 'history' ? styles.chatTopBtnActive : ''}`}
+              aria-pressed={view === 'history'}
+              onClick={() => setView('history')}>
+              History
+            </button>
+          </div>
+        )}
+        {showTabs && !chatPage && !analyzerPage && (
           <div className={styles.tabRow}>
             {tabs.map((t) => (
               <button
@@ -848,7 +867,7 @@ export const App: React.FC = () => {
           </div>
         )}
         {/* Separator line when there is no tab row */}
-        {!showTabs && !chatPage && <div className={styles.topBorderLine} />}
+        {!showTabs && !chatPage && !analyzerPage && <div className={styles.topBorderLine} />}
         {/* Sub-action rows — hidden while an analysis is running */}
         {!isFormAnalyzing && (
           <>
@@ -907,7 +926,10 @@ export const App: React.FC = () => {
                   </div>
                 </div>
               )}
-              <AnalyzerForm key={formKey} initialValues={prefillValues} onSubmit={handleFormSubmit} disabled={isFormAnalyzing} apiEndpoint={apiEndpoint} token={effectiveToken} />
+              <AnalyzerForm key={formKey} initialValues={prefillValues} onSubmit={handleFormSubmit} disabled={isFormAnalyzing} apiEndpoint={apiEndpoint} token={effectiveToken}
+                aside={analyzerPage && monthlyLeft != null && purchasedLeft != null
+                  ? <CreditTracker monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} subtle />
+                  : undefined} />
             </div>
           </>
         </div>

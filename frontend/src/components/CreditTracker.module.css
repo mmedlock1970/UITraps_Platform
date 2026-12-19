@@ -47,3 +47,27 @@
 .buy:focus-visible {
   color: #b8460f;
 }
+
+/* Subtle: small, muted text (Analyzer page, above the form). Empty stays orange. */
+.subtle {
+  gap: 5px;
+  font-size: 13px;
+}
+
+.subtle .label,
+.subtle .num:not(.numEmpty) {
+  font-weight: 400;
+  color: var(--uitraps-text-secondary);
+}
+
+.subtle .num {
+  font-size: 13px;
+}
+
+.subtle .sep {
+  color: var(--uitraps-text-muted);
+}
+
+.subtle .buy {
+  font-weight: 400;
+}

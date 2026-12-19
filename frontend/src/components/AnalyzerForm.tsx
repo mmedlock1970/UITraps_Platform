@@ -448,16 +448,17 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
     <form className={styles.form} onSubmit={handleSubmit} noValidate>
 
       <div className={styles.intro}>
-        <div className={styles.introLead}>
-          <p className={styles.introSubtitle}>
-            Get a structured Trap Analysis report on up to 20 screens. Add one Figma frame or PDF that shows them all, or upload each screen as its own screenshot.
-          </p>
+        <p className={styles.introSubtitle}>
+          Complete the form below to get a structured Trap Analysis report on a design of up to 20 screens. Add one Figma frame, PDF, PNG, etc. that includes multiple screens, or upload each screen as its own screenshot.
+        </p>
+        {/* "Required fields" on the left; remaining credits on the right, just above the form. */}
+        <div className={styles.introFoot}>
           <div className={styles.requiredNote}>
             <span className={styles.requiredDot} />
             Required fields
           </div>
+          {aside}
         </div>
-        {aside}
       </div>
 
       {/* ── Card 1: The Interface ── */}

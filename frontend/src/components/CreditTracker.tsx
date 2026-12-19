@@ -13,12 +13,14 @@ interface CreditTrackerProps {
   purchaseUrl?: string;
   standalone?: boolean;
   compact?: boolean;
+  /** Small and quiet (Analyzer page, just above the form). */
+  subtle?: boolean;
 }
 
-export const CreditTracker: React.FC<CreditTrackerProps> = ({ monthlyLeft, purchasedLeft, purchaseUrl, standalone }) => {
+export const CreditTracker: React.FC<CreditTrackerProps> = ({ monthlyLeft, purchasedLeft, purchaseUrl, standalone, subtle }) => {
   const total = Math.max(0, monthlyLeft) + Math.max(0, purchasedLeft);
   return (
-    <div className={`${styles.line} ${standalone ? styles.standalone : ''}`} aria-label={`Remaining AI credits: ${total}`}>
+    <div className={`${styles.line} ${standalone ? styles.standalone : ''} ${subtle ? styles.subtle : ''}`} aria-label={`Remaining AI credits: ${total}`}>
       <span className={styles.label}>Remaining AI Credits:</span>
       <span className={`${styles.num} ${total <= 0 ? styles.numEmpty : ''}`}>{total}</span>
       {purchaseUrl && (
