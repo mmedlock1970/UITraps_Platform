@@ -20,6 +20,8 @@ interface AnalyzerFormProps {
   monthlyLeft?: number | null;
   purchasedLeft?: number | null;
   purchaseUrl?: string;
+  /** Shown top right of the intro: the credit tracker. */
+  aside?: React.ReactNode;
   // Server address, for the credit estimate next to Run (PDF pages / Figma frame size).
   apiEndpoint?: string;
   // Login token, for the Figma credit estimate (signed-in users only).
@@ -172,7 +174,7 @@ function parseTaskText(text: string): Array<{ name: string; description: string 
              .map(description => ({ name: '', description }));
 }
 
-export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled = false, initialValues, apiEndpoint, token }) => {
+export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled = false, initialValues, apiEndpoint, token, aside }) => {
   const iv = initialValues;
 
   // Card 1 — Interface
@@ -434,6 +436,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
             Required fields
           </div>
         </div>
+        {aside}
       </div>
 
       {/* ── Card 1: The Interface ── */}

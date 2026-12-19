@@ -293,7 +293,7 @@
    ("Trap Analyzer") above the iframe, and the divider spans the same width as the nav bar. */
 .tabRow {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   padding: 0;
   margin: 0 40px;
   border-bottom: 1px solid var(--uitraps-border);
@@ -302,18 +302,20 @@
 }
 
 
-/* AI credits remaining (CreditTracker), top right: at the end of the tab row, or in its own row
-   when a page has no tabs. Narrow screens put it above the tabs, full width. */
-.trackerSlot {
-  margin-left: auto;
-  padding: 10px 0;
+/* AI credits remaining (CreditTracker): right of the Chat page's intro and question box. */
+.chatWithTracker {
+  display: flex;
+  align-items: flex-start;
+  gap: 40px;
 }
 
-.trackerRow {
-  display: flex;
-  justify-content: flex-end;
-  margin: 0 40px;
-  padding: 10px 0;
+.chatMain {
+  flex: 1;
+  min-width: 0;
+}
+
+.chatTracker {
+  flex-shrink: 0;
 }
 
 .creditsOnly {
@@ -324,10 +326,8 @@
 }
 
 @media (max-width: 720px) {
-  .tabRow { flex-wrap: wrap; }
-  .trackerSlot { order: -1; width: 100%; margin-left: 0; }
-  .trackerSlot > div, .trackerRow > div { width: 100%; }
-  .trackerRow { margin: 0 16px; }
+  .chatWithTracker { flex-direction: column-reverse; gap: 18px; }
+  .chatTracker { width: 100%; }
 }
 
 .tab {

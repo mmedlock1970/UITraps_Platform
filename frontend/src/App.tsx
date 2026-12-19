@@ -763,7 +763,8 @@ export const App: React.FC = () => {
   // report shows. Clicking that tab returns to the current report (or the form if none).
   const activeTab: AppView = view === 'report' ? (reportFromHistory ? 'history' : 'form') : view;
 
-  // AI credits remaining, top right (Analyzer and Chat pages). Hidden until the numbers load.
+  // AI credits remaining: top right of the Analyzer intro and the Chat page, under the tabs.
+  // Hidden until the numbers load.
   const creditTracker = monthlyLeft != null && purchasedLeft != null
     ? <CreditTracker monthlyLeft={monthlyLeft} purchasedLeft={purchasedLeft} purchaseUrl={purchaseUrl} />
     : null;
@@ -796,11 +797,8 @@ export const App: React.FC = () => {
                 {TAB_LABELS[t]}
               </button>
             ))}
-            {creditTracker && <div className={styles.trackerSlot}>{creditTracker}</div>}
           </div>
         )}
-        {/* No tab row: the tracker still sits top right, above the separator line */}
-        {!showTabs && creditTracker && <div className={styles.trackerRow}>{creditTracker}</div>}
         {/* Separator line when there is no tab row */}
         {!showTabs && <div className={styles.topBorderLine} />}
         {/* Sub-action rows — hidden while an analysis is running */}
@@ -866,7 +864,7 @@ export const App: React.FC = () => {
                   </div>
                 </div>
               )}
-              <AnalyzerForm key={formKey} initialValues={prefillValues} onSubmit={handleFormSubmit} disabled={isFormAnalyzing} apiEndpoint={apiEndpoint} token={effectiveToken} />
+              <AnalyzerForm key={formKey} initialValues={prefillValues} onSubmit={handleFormSubmit} disabled={isFormAnalyzing} apiEndpoint={apiEndpoint} token={effectiveToken} aside={creditTracker} />
             </div>
           </>
         </div>
@@ -874,7 +872,8 @@ export const App: React.FC = () => {
         {view === 'chat' && (
           isEmpty ? (
             <div className={styles.centeredLayout}>
-              <div className={styles.chatPageContent}>
+              <div className={`${styles.chatPageContent} ${styles.chatWithTracker}`}>
+                <div className={styles.chatMain}>
                 <div className={styles.chatPageIntro}>
                   <p className={styles.chatPageSubtitle}>Ask anything about UI Tenets &amp; Traps, or describe an interface issue and I'll identify the relevant Traps.</p>
                 </div>
@@ -899,6 +898,8 @@ export const App: React.FC = () => {
                 isLoading={unified.isLoading}
                 onSubmit={unified.submit}
               />
+                </div>
+                {creditTracker && <div className={styles.chatTracker}>{creditTracker}</div>}
               </div>
             </div>
           ) : (

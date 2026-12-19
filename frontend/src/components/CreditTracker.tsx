@@ -16,7 +16,8 @@ interface CreditTrackerProps {
 }
 
 export const CreditTracker: React.FC<CreditTrackerProps> = ({ monthlyLeft, purchasedLeft, purchaseUrl, standalone }) => (
-  <div className={`${styles.tracker} ${standalone ? styles.standalone : ''}`} aria-label="AI credits remaining">
+  <div className={`${styles.wrap} ${standalone ? styles.standalone : ''}`}>
+  <div className={styles.tracker} aria-label="AI credits remaining">
     <span className={styles.heading}>AI Credits Remaining</span>
     <div className={styles.row}>
       <span className={styles.text}>
@@ -32,10 +33,11 @@ export const CreditTracker: React.FC<CreditTrackerProps> = ({ monthlyLeft, purch
       </span>
       <span className={`${styles.num} ${purchasedLeft <= 0 ? styles.numEmpty : ''}`}>{purchasedLeft}</span>
     </div>
-    {purchaseUrl && (
-      <a className={styles.buy} href={purchaseUrl} target="_top" rel="noopener">
-        Buy more credits →
-      </a>
-    )}
+  </div>
+  {purchaseUrl && (
+    <a className={styles.buy} href={purchaseUrl} target="_top" rel="noopener">
+      Purchase more
+    </a>
+  )}
   </div>
 );
