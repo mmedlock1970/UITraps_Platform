@@ -956,6 +956,40 @@
   margin: 8px 0 0;
 }
 
+/* While the file is analyzed: a small spinning ring in the accent orange, and the text gently
+   breathing. Enough to catch the eye, not more. Reduced motion: a still orange dot. */
+.creditInfoBusy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #e05c1a;
+  animation: creditBreathe 1.6s ease-in-out infinite;
+}
+
+.creditSpinner {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(224, 92, 26, 0.25);
+  border-top-color: #e05c1a;
+  animation: creditSpin 0.8s linear infinite;
+}
+
+@keyframes creditSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes creditBreathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .creditInfoBusy { animation: none; }
+  .creditSpinner { animation: none; border-color: #e05c1a; background: #e05c1a; width: 8px; height: 8px; }
+}
+
 .fieldHintInline {
   font-size: 0.78rem;
   color: var(--color-text-muted, #8a8fa8);

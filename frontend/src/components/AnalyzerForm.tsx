@@ -522,7 +522,9 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
             </div>
             {/* Screens and credits for uploads, as soon as they're added (balance shows top right). */}
             {creditLine && files.length > 0 && (
-              <p className={styles.creditInfo} role="status" aria-live="polite">{creditLine}</p>
+              <p className={`${styles.creditInfo} ${countingScreens ? styles.creditInfoBusy : ''}`} role="status" aria-live="polite">
+                {countingScreens && <span className={styles.creditSpinner} aria-hidden="true" />}{creditLine}
+              </p>
             )}
             <div className={styles.uploadDivider}>or include a Figma design link</div>
             <input
@@ -538,7 +540,9 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
             {uploadNotice && <p className={styles.fieldHint} role="status">{uploadNotice}</p>}
             {/* Screens and credits for a Figma link: under the link box (uploads show theirs above). */}
             {creditLine && files.length === 0 && (
-              <p className={styles.creditInfo} role="status" aria-live="polite">{creditLine}</p>
+              <p className={`${styles.creditInfo} ${countingScreens ? styles.creditInfoBusy : ''}`} role="status" aria-live="polite">
+                {countingScreens && <span className={styles.creditSpinner} aria-hidden="true" />}{creditLine}
+              </p>
             )}
             {(files.length > 0 || figmaLink.trim()) && (
               <div className={styles.inferredTypeStrip}>
