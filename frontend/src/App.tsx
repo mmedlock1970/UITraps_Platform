@@ -939,7 +939,6 @@ export const App: React.FC = () => {
             <div className={styles.centeredLayout}>
               <div className={styles.chatHero}>
                 <h2 className={styles.chatHeroTitle}>What can I help you with?</h2>
-                <p className={styles.chatHeroSubtitle}>Ask anything about UI Tenets &amp; Traps, or describe an interface issue and I'll identify the relevant Traps and suggest fixes.</p>
                 <UnifiedInput
                 centered
                 variant="hero"

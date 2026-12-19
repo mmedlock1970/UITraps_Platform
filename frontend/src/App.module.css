@@ -452,7 +452,7 @@
   font-size: 30px;
   font-weight: 700;
   color: var(--uitraps-text);
-  margin: 0 0 12px;
+  margin: 0 0 28px;   /* straight to the question box (the subtitle line was removed) */
   line-height: 1.15;
 }
 
