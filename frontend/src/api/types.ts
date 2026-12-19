@@ -213,6 +213,16 @@ export interface CapabilitiesResponse {
 }
 
 // PDF Analysis Types
+/** POST /api/count-screens: screens found in a PDF or Figma frame, and the credits it will cost. */
+export interface CountScreensResponse {
+  success: boolean;
+  screens: number;
+  credits: number;
+  pages: number;
+  /** Send with the analysis (screen_count_id) to be charged exactly `credits`. */
+  count_id: string;
+}
+
 export interface PdfEstimateResponse {
   success: boolean;
   file_name: string;

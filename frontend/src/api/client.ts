@@ -10,6 +10,7 @@ import {
   FigmaEstimateResponse,
   UrlEstimateResponse,
   PdfEstimateResponse,
+  CountScreensResponse,
   SiteAnalysisResponse,
 } from './types';
 import { compressImageFile, compressImageFiles } from '../utils/imageCompression';
@@ -440,6 +441,8 @@ export interface UnifiedAskOptions {
   timeout?: number;
   /** Random id that lets the page poll live findings while this analysis runs. */
   progressId?: string;
+  /** From countScreens: the analysis is charged exactly the credits shown. */
+  screenCountId?: string;
 }
 
 export async function unifiedAsk(options: UnifiedAskOptions): Promise<UnifiedAskResponse> {
@@ -485,6 +488,7 @@ export async function unifiedAsk(options: UnifiedAskOptions): Promise<UnifiedAsk
   if (chatContext) formData.append('chat_context', chatContext);
   if (kbVersion) formData.append('kb_version', kbVersion);
   if (options.progressId) formData.append('progress_id', options.progressId);
+  if (options.screenCountId) formData.append('screen_count_id', options.screenCountId);
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -537,6 +541,34 @@ export interface FigmaEstimateOptions {
   timeout?: number;
   // Login token: the estimate is for signed-in users only.
   token?: string;
+}
+
+/**
+ * Count the screens in a PDF or a Figma frame before analyzing it (signed-in users only).
+ * The returned count_id, sent with the analysis, makes the credits shown the price.
+ */
+export async function countScreens(options: {
+  apiEndpoint: string;
+  token: string;
+  file?: File;
+  figmaUrl?: string;
+  signal?: AbortSignal;
+}): Promise<CountScreensResponse> {
+  const { apiEndpoint, token, file, figmaUrl, signal } = options;
+  const formData = new FormData();
+  if (file) formData.append('file', file);
+  if (figmaUrl) formData.append('figma_url', figmaUrl);
+  const response = await fetch(`${apiEndpoint}/api/count-screens`, {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${token}` },
+    body: formData,
+    signal,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || data.detail || `HTTP ${response.status}: could not count screens`);
+  }
+  return data as CountScreensResponse;
 }
 
 export async function getFigmaEstimate(options: FigmaEstimateOptions): Promise<FigmaEstimateResponse> {

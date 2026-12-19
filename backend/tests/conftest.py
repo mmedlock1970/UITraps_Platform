@@ -106,3 +106,15 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     else:
         terminalreporter.write_sep("=", "Cost")
         terminalreporter.write_line("✅ No API costs (Tier 1+2 tests only)")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_screen_finder_cache():
+    """The screen finder caches answers by image content (src/screen_groups.py); tests build the
+    same small images again and again, so start every test with an empty cache."""
+    try:
+        from src import screen_groups
+        screen_groups._finder_cache.clear()
+    except Exception:
+        pass
+    yield

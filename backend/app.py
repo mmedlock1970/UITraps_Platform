@@ -51,6 +51,7 @@ from src.web_crawler import WebCrawler
 from src.site_analyzer import SiteAnalyzer
 from src.pdf_analyzer import PdfAnalyzer, is_pymupdf_available
 from src import live_findings
+from src import screen_counts, screen_groups
 
 # Database persistence for usage tracking
 from sqlmodel import Session, select
@@ -1634,6 +1635,87 @@ async def estimate_figma(
         raise HTTPException(status_code=500, detail=f"Failed to fetch Figma file: {str(e)}")
 
 
+@app.post("/api/count-screens")
+async def count_screens(
+    file: Optional[UploadFile] = File(None, description="One PDF"),
+    figma_url: Optional[str] = Form(None, description="Link to one Figma frame"),
+    # Signed-in users only: each count asks the model (about 1 cent a page) and, for Figma, uses
+    # our own Figma account.
+    user: dict = Depends(get_current_user),
+):
+    """
+    Count the screens in a PDF or a Figma frame before it is analyzed, and say what it will cost
+    (src/screen_counts.py). Send the returned count_id with /api/ask as screen_count_id and the
+    analysis is charged exactly these credits. Screenshots need no count: 1 credit per 1-10 files.
+    """
+    user_id = str(user.get("id") or user.get("userId", ""))
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Please sign in.")
+
+    url = (figma_url or "").strip()
+    if file is not None:
+        data = await file.read()
+        if not (file.content_type == "application/pdf" or (file.filename or "").lower().endswith(".pdf")):
+            raise HTTPException(status_code=400, detail=(
+                "Only PDFs and Figma frames are counted. Screenshots cost 1 credit per 1-10 files."))
+        if len(data) > 50 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="PDF too large (max 50MB)")
+        if not is_pymupdf_available():
+            raise HTTPException(status_code=503, detail="PDF analysis is not available on this server.")
+        key = screen_counts.pdf_key(data)
+
+        def _find():
+            # Pages are rendered exactly as /api/ask renders them, so the analysis finds the
+            # finder's answers in its cache and sees the same screens.
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                pdf_path = os.path.join(tmp_dir, "upload.pdf")
+                with open(pdf_path, "wb") as f:
+                    f.write(data)
+                pages = PdfAnalyzer().convert_pages_to_images(pdf_path, output_dir=tmp_dir, max_pages=20)
+                paths = [p for p, _ in pages]
+                if not paths:
+                    raise ValueError("No pages could be read from this PDF.")
+                found, _usage = screen_groups.find_screens_many(get_analyzer(), paths)
+                return len(paths), found
+    elif url:
+        if not is_figma_available():
+            raise HTTPException(status_code=503, detail="Figma analysis not available.")
+        key = screen_counts.figma_key(url)
+
+        def _find():
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                frames = FigmaAnalyzer().analyze_figma_file(url, tmp_dir)["frames"]
+                paths = [fr["image_path"] for fr in frames if fr.get("image_path")]
+                if not paths:
+                    raise ValueError("The Figma frame could not be exported.")
+                found, _usage = screen_groups.find_screens_many(get_analyzer(), paths)
+                return len(paths), found
+    else:
+        raise HTTPException(status_code=400, detail="Send one PDF or a Figma frame link.")
+
+    if not screen_counts.allow(user_id):
+        raise HTTPException(status_code=429, detail=(
+            "Too many screen counts this hour. The analysis will still count the screens when it runs."))
+
+    try:
+        # Off the event loop: page rendering, Figma export and the model call all block.
+        pages, found = await asyncio.to_thread(_find)
+    except FrameLinkRequired as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    screens = screen_groups.screens_from_found(found)
+    credits_due = credits.credits_for_screens(screens)
+    return {
+        "success": True,
+        "screens": screens,
+        "credits": credits_due,
+        "pages": pages,
+        "count_id": screen_counts.record(user_id, key, screens),
+    }
+
+
 @app.post("/estimate-url")
 async def estimate_url(
     url: str = Form(..., description="Website URL to analyze"),
@@ -2231,8 +2313,11 @@ async def analyze_pdf(
             if _sub_id is not None:
                 new_usage, limit = _charge_subscriber(session, _sub_id, "/analyze-pdf", "pdf",
                                                       {"pages_analyzed": actual_pages, "file_name": file.filename},
+                                                      # Bill the screens the analysis found (a page
+                                                      # may show several); size only as fallback.
                                                       credits_used=credits.credits_for_screens(
-                                                          credits.screens_for_pdf_path(tmp_path, actual_pages)))
+                                                          _screens_in_result(result, credits.screens_for_pdf_path(
+                                                              tmp_path, actual_pages))))
             else:
                 new_usage = increment_usage(session, api_key, actual_pages, MONTHLY_LIMIT)
                 log_analysis(session, api_key, "/analyze-pdf", "pdf", actual_pages, "success",
@@ -2557,7 +2642,8 @@ def _note_ask_screens(screens: int) -> None:
     state = _ask_billing.get()
     if state is not None:
         state["found"] = int(screens)
-        if not state.get("per_file"):   # uploaded images are billed per file, not per screen
+        # Uploaded images are billed per file, not per screen; a count shown before the run is final.
+        if not state.get("per_file") and not state.get("fixed"):
             state["screens"] = int(screens)
 
 
@@ -2615,6 +2701,15 @@ def _check_artifact_rule(files, figma_url: Optional[str]) -> None:
             f"One analysis takes up to {MAX_FLOW_SCREENS} screenshots. You uploaded {len(files)}."))
 
 
+def _screens_in_result(result, fallback: int) -> int:
+    """Screens one analysis reported (metadata.screens_found), else the size-based fallback."""
+    try:
+        n = int(((result or {}).get("metadata") or {}).get("screens_found") or 0)
+    except (TypeError, ValueError, AttributeError):
+        n = 0
+    return n if n > 0 else fallback
+
+
 def _screens_in_site_result(result, fallback: int) -> int:
     """Screens found across a page-by-page (site) analysis — each page's analysis reports its own
     metadata.screens_found. Falls back to the size-based count if none reported."""
@@ -2625,6 +2720,22 @@ def _screens_in_site_result(result, fallback: int) -> int:
         except (TypeError, ValueError, AttributeError):
             continue
     return total if total > 0 else fallback
+
+
+async def _counted_screens(count_id, user_id: str, files, figma_url) -> Optional[int]:
+    """Screens counted for this user and this exact design by POST /api/count-screens, or None.
+    Only one PDF, or a Figma link with no files, can match. Leaves any file rewound."""
+    if not count_id:
+        return None
+    files = list(files or [])
+    if len(files) == 1 and ((files[0].content_type or "") == "application/pdf"
+                            or (files[0].filename or "").lower().endswith(".pdf")):
+        data = await files[0].read()
+        await files[0].seek(0)
+        return screen_counts.screens_for(count_id, user_id, screen_counts.pdf_key(data))
+    if not files and figma_url and figma_url.strip():
+        return screen_counts.screens_for(count_id, user_id, screen_counts.figma_key(figma_url))
+    return None
 
 
 async def _measure_upload_screens(files) -> int:
@@ -2762,6 +2873,8 @@ async def unified_ask(
     flow_mode: Optional[str] = Form(None),
     figma_url: Optional[str] = Form(None),
     progress_id: Optional[str] = Form(None),
+    # From POST /api/count-screens: charge exactly the credits shown when the design was added.
+    screen_count_id: Optional[str] = Form(None),
 ):
     """
     Unified endpoint: auto-routes to analysis, chat, or hybrid based on input.
@@ -2832,10 +2945,18 @@ async def unified_ask(
                     if _billing_state is not None:
                         _billing_state["per_file"] = True
                 else:
-                    _screens = await _measure_upload_screens(_bill_files) if _bill_files else 1
+                    # Counted when the design was added (POST /api/count-screens)? Then that count
+                    # is the price, whatever the analysis finds (Steve, 2026-12-19).
+                    _counted = await _counted_screens(screen_count_id, user_id, _bill_files, figma_url)
+                    if _counted is not None:
+                        _screens = _counted
+                    else:
+                        _screens = await _measure_upload_screens(_bill_files) if _bill_files else 1
                     _credits_due = credits.credits_for_screens(_screens)
                     if _billing_state is not None:
                         _billing_state["screens"] = _screens
+                        if _counted is not None:
+                            _billing_state["fixed"] = True
             if _credits_due > 0:
                 with Session(engine) as session:
                     allowed, reason, _alloc = billing.take_upfront(session, user_id, _credits_due)

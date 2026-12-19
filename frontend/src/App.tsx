@@ -466,7 +466,7 @@ export const App: React.FC = () => {
   }, [activeReport, apiEndpoint, effectiveToken, rerunElapsed]);
 
   const handleFormSubmit = useCallback(async (payload: FormSubmitPayload) => {
-    const { files, context, formSnapshot } = payload;
+    const { files, context, formSnapshot, screenCountId } = payload;
 
     setFormError(null);
     setFormAnalysisPhase('analyzing');
@@ -489,6 +489,7 @@ export const App: React.FC = () => {
         kbVersion: context?.kb_version,
         timeout: imageTimeout,
         progressId,
+        screenCountId,
       });
 
       formElapsed.stop();

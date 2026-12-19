@@ -22,10 +22,13 @@ in the knowledge base and the analysis passes; the merge step only recognizes du
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
 import os
+import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -100,10 +103,60 @@ _FINDER_PROMPT = (
 )
 
 
+# Finder answers by image content (sha256 of the file's bytes), kept for an hour, so counting the
+# screens when a design is added (POST /api/count-screens) and the analysis that follows ask the
+# model once, and agree. Only answers the model actually gave are kept, never failures.
+FINDER_CACHE_SECONDS = 3600
+_FINDER_CACHE_MAX = 500
+_finder_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+_finder_cache_lock = threading.Lock()
+
+
+def _image_digest(image_path: str) -> Optional[str]:
+    try:
+        with open(image_path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def _cached_boxes(digest: Optional[str]) -> Optional[List[Dict[str, Any]]]:
+    if not digest:
+        return None
+    with _finder_cache_lock:
+        hit = _finder_cache.get(digest)
+        if hit and time.time() - hit[0] < FINDER_CACHE_SECONDS:
+            return [dict(b) for b in hit[1]]
+        _finder_cache.pop(digest, None)
+    return None
+
+
+def _remember_boxes(digest: Optional[str], boxes: List[Dict[str, Any]]) -> None:
+    if not digest:
+        return
+    with _finder_cache_lock:
+        if len(_finder_cache) >= _FINDER_CACHE_MAX:
+            del _finder_cache[min(_finder_cache, key=lambda k: _finder_cache[k][0])]
+        _finder_cache[digest] = (time.time(), [dict(b) for b in boxes])
+
+
+def screens_from_found(found: List[List[Dict[str, Any]]]) -> int:
+    """Screens an analysis gives close looks (and bills) for these finder results: the screens found
+    in each image (an image with no boxes is one screen), at most MAX_CLOSE_LOOK_SCREENS. Matches
+    analyzer.analyze_design's metadata.screens_found for PNG/JPEG artifacts."""
+    n = sum(len(b) if b else 1 for b in (found or []))
+    return max(1, min(n, MAX_CLOSE_LOOK_SCREENS))
+
+
 def find_screens(analyzer, image_path: str) -> Tuple[List[Dict[str, Any]], Optional[dict]]:
     """Ask a model where the UI screens are in one image. Returns (boxes, usage): boxes is a list of
     {label, x, y, width, height} (normalized) when the image holds 2+ screens, else [] (one screen,
-    or anything we cannot trust). Never raises: on any failure the image is simply one screen."""
+    or anything we cannot trust). Never raises: on any failure the image is simply one screen.
+    The same image within the hour is answered from the cache (usage None)."""
+    digest = _image_digest(image_path)
+    cached = _cached_boxes(digest)
+    if cached is not None:
+        return cached, None
     try:
         from .analyzer import _usage_from_response
     except ImportError:  # pragma: no cover
@@ -125,7 +178,10 @@ def find_screens(analyzer, image_path: str) -> Tuple[List[Dict[str, Any]], Optio
             if getattr(block, "type", "") == "tool_use" and getattr(block, "name", "") == "report_screens":
                 raw = (getattr(block, "input", None) or {}).get("screens")
                 break
-        return _clean_boxes(raw), usage
+        boxes = _clean_boxes(raw)
+        if raw is not None:          # the model answered: same image, same answer for the hour
+            _remember_boxes(digest, boxes)
+        return boxes, usage
     except Exception as e:
         logger.warning("[screens] finder failed, treating image as one screen: %s", e)
         return [], None

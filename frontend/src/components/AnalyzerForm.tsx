@@ -1,13 +1,15 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { ContentType, KbVersion, Profile, UserContext } from '../api/types';
 import { FormSnapshot } from '../services/analysisHistory';
-import { getFigmaEstimate, getPdfEstimate } from '../api/client';
+import { countScreens, getFigmaEstimate, getPdfEstimate } from '../api/client';
 import styles from './AnalyzerForm.module.css';
 
 export interface FormSubmitPayload {
   files: File[];
   context: UserContext;
   formSnapshot: FormSnapshot;
+  /** Screens counted when the design was added: the analysis is charged exactly what was shown. */
+  screenCountId?: string;
 }
 
 interface AnalyzerFormProps {
@@ -227,41 +229,63 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
   const inputType = lockedInputType ?? autoDetectedType ?? inferFileType(files, figmaLink);
 
   // ── Credits this analysis will use, shown next to Run (no surprises, no extra click) ──
-  // 1 credit per 1-10 screenshots; a PDF or Figma frame: 1 credit per 1-10 screens found
-  // (estimated before the run from its pages / size).
-  const [creditEstimate, setCreditEstimate] = useState<{ credits: number; about: boolean } | null>(null);
+  // 1 credit per 1-10 screenshots; a PDF or Figma frame: 1 credit per 1-10 screens found.
+  // Signed in, a PDF or Figma frame is counted as soon as it's added (POST /api/count-screens) and
+  // that count is the price: its countId goes with the analysis (Steve, 2026-12-19). Otherwise the
+  // older size-based estimate ("about N credits") shows.
+  const [creditEstimate, setCreditEstimate] = useState<{
+    credits: number; about: boolean; screens?: number; screenshots?: number; countId?: string;
+  } | null>(null);
+  const [countingScreens, setCountingScreens] = useState(false);
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     const pdf = files.find(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
     const images = files.filter(f => f.type.startsWith('image/'));
     const link = figmaLink.trim();
+    setCountingScreens(false);
+
+    // Count the screens (signed in); if that fails, fall back to the size-based estimate.
+    const count = (target: { file?: File; figmaUrl?: string }, fallback: () => Promise<{ cost_estimate: { credits: number } }>) => {
+      const useFallback = () => fallback()
+        .then(r => { if (!cancelled) setCreditEstimate({ credits: r.cost_estimate.credits, about: true }); })
+        .catch(() => { /* leave the general rule showing */ });
+      if (!token || !apiEndpoint) { useFallback(); return; }
+      setCountingScreens(true);
+      countScreens({ apiEndpoint, token, ...target, signal: controller.signal })
+        .then(r => {
+          if (!cancelled) setCreditEstimate({ credits: r.credits, about: false, screens: r.screens, countId: r.count_id });
+        })
+        .catch(() => { if (!cancelled) useFallback(); })
+        .finally(() => { if (!cancelled) setCountingScreens(false); });
+    };
+
     if (pdf) {
       setCreditEstimate(null);
-      if (apiEndpoint) {
-        getPdfEstimate({ apiEndpoint, file: pdf })
-          .then(r => { if (!cancelled) setCreditEstimate({ credits: r.cost_estimate.credits, about: true }); })
-          .catch(() => { /* leave the general rule showing */ });
-      }
+      if (apiEndpoint) count({ file: pdf }, () => getPdfEstimate({ apiEndpoint, file: pdf }));
     } else if (images.length > 0) {
-      setCreditEstimate({ credits: Math.ceil(images.length / 10), about: false });
+      setCreditEstimate({ credits: Math.ceil(images.length / 10), about: false, screenshots: images.length });
     } else if (link && /node-id=/.test(link) && apiEndpoint) {
       setCreditEstimate(null);
       const t = setTimeout(() => {
-        getFigmaEstimate({ apiEndpoint, figmaUrl: link, token })
-          .then(r => { if (!cancelled) setCreditEstimate({ credits: r.cost_estimate.credits, about: true }); })
-          .catch(() => { /* leave the general rule showing */ });
+        count({ figmaUrl: link }, () => getFigmaEstimate({ apiEndpoint, figmaUrl: link, token }));
       }, 600);
-      return () => { cancelled = true; clearTimeout(t); };
+      return () => { cancelled = true; clearTimeout(t); controller.abort(); };
     } else {
       setCreditEstimate(null);
     }
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [files, figmaLink, apiEndpoint, token]);
   const hasDesign = files.length > 0 || /node-id=/.test(figmaLink);
   const creditsLeft = monthlyLeft != null && purchasedLeft != null ? monthlyLeft + purchasedLeft : null;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const creditLine = !hasDesign ? null
+    : countingScreens
+      ? 'Counting the screens…'
     : creditEstimate
-      ? `This analysis will use ${creditEstimate.about ? 'about ' : ''}${creditEstimate.credits} credit${creditEstimate.credits === 1 ? '' : 's'}`
+      ? (creditEstimate.screens != null ? `${plural(creditEstimate.screens, 'screen')} found · `
+          : creditEstimate.screenshots != null ? `${plural(creditEstimate.screenshots, 'screenshot')} · ` : '')
+        + `This analysis will use ${creditEstimate.about ? 'about ' : ''}${plural(creditEstimate.credits, 'credit')}`
         + (creditsLeft != null ? ` (you have ${creditsLeft} left).` : '.')
       : 'This analysis uses 1 credit per 10 screens.';
 
@@ -358,11 +382,11 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
       expLevel, techSavvy, frequency, taskList: parsedTasks, priorProducts, userDesc, extraContext, productContext,
       physicalEnv, lighting, gripPosition, attentionalState, kbVersion, selectedTenets,
       verbosity, pass1Model, figmaLink, thoroughMode, mode, reportStyle, profile, inputType });
-    onSubmit({ files, context, formSnapshot });
+    onSubmit({ files, context, formSnapshot, screenCountId: creditEstimate?.countId });
   }, [disabled, validate, files, figmaLink, screenName, platform, productDomain, productContext,
       expLevel, techSavvy, frequency, taskText, userDesc, priorProducts, extraContext,
       physicalEnv, lighting, gripPosition, attentionalState, kbVersion, selectedTenets,
-      verbosity, pass1Model, thoroughMode, mode, reportStyle, lockedInputType, onSubmit]);
+      verbosity, pass1Model, thoroughMode, mode, reportStyle, lockedInputType, onSubmit, creditEstimate]);
 
   const handleFileChange = useCallback((newFiles: FileList | null) => {
     if (!newFiles || newFiles.length === 0) return;
