@@ -7,7 +7,7 @@
 
 import { useState, useCallback, useRef } from 'react';
 import { ChatMessage, MessageMode, OptionsWidgetChoice } from '../api/types';
-import { sendChatMessage } from '../api/client';
+import { sendChatMessage, sendChatWithFiles } from '../api/client';
 
 interface UseChatOptions {
   apiEndpoint: string;
@@ -22,7 +22,8 @@ interface UseChatReturn {
   error: string | null;
   /** Stable id for the current conversation; changes on clearHistory, set by loadConversation. */
   sessionId: string;
-  sendMessage: (message: string) => Promise<void>;
+  /** Send a question; with files, the assistant looks at them (billed by screens found). */
+  sendMessage: (message: string, files?: File[]) => Promise<void>;
   addUserMessage: (content: string, mode?: MessageMode) => void;
   addSystemPrompt: (content: string) => void;
   addOptionsWidget: (content: string, choices: OptionsWidgetChoice[]) => void;
@@ -55,14 +56,15 @@ export function useChat(options: UseChatOptions): UseChatReturn {
   const [sessionId, setSessionId] = useState<string>(() => newSessionId());
   const abortRef = useRef<AbortController | null>(null);
 
-  const sendMessage = useCallback(async (message: string) => {
-    if (!message.trim() || !token) return;
+  const sendMessage = useCallback(async (message: string, files: File[] = []) => {
+    if ((!message.trim() && files.length === 0) || !token) return;
 
-    // Add user message immediately
+    // Add user message immediately (naming any attachments)
+    const attached = files.length ? `Attached: ${files.map(f => f.name).join(', ')}` : '';
     const userMessage: ChatMessage = {
       id: generateId(),
       role: 'user',
-      content: message,
+      content: [message.trim(), attached].filter(Boolean).join('\n\n'),
       mode: 'chat',
       timestamp: new Date(),
     };
@@ -82,18 +84,30 @@ export function useChat(options: UseChatOptions): UseChatReturn {
     abortRef.current = new AbortController();
 
     try {
-      const response = await sendChatMessage({
+      const request = {
         apiEndpoint,
         token,
         message,
         conversationHistory: history,
         signal: abortRef.current.signal,
-      });
+      };
+      const response = files.length
+        ? await sendChatWithFiles({ ...request, files })
+        : await sendChatMessage(request);
+
+      // With attachments, say what was looked at and what it cost (billed like an analysis).
+      let note = '';
+      if (files.length && response.screens_found) {
+        const n = response.screens_found;
+        const used = response.credits_used;
+        note = `\n\n*Looked at ${n} screen${n === 1 ? '' : 's'}` +
+          (used ? ` · used ${used} credit${used === 1 ? '' : 's'}` : '') + '.*';
+      }
 
       const assistantMessage: ChatMessage = {
         id: generateId(),
         role: 'assistant',
-        content: response.response,
+        content: response.response + note,
         mode: (response.mode as MessageMode) || 'chat',
         sources: response.sources,
         timestamp: new Date(),

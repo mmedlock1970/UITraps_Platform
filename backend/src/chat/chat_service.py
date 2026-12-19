@@ -39,6 +39,7 @@ class ChatService:
         self,
         message: str,
         conversation_history: list[dict] | None = None,
+        images: list[dict] | None = None,
     ) -> dict:
         """
         Handle a chat message using full context injection.
@@ -46,13 +47,14 @@ class ChatService:
         Args:
             message: The user's question (already validated by caller).
             conversation_history: Previous messages for context.
+            images: Optional image content blocks the user attached to this message.
 
         Returns:
             Dict with: response, sources, usage, mode
         """
         # Generate AI response with full knowledge base context
         result = self._ai.generate_response(
-            message, self._system_prompt, conversation_history
+            message, self._system_prompt, conversation_history, images=images
         )
 
         return {

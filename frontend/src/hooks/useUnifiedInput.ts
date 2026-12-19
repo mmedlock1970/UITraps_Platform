@@ -667,21 +667,18 @@ export function useUnifiedInput(options: UseUnifiedInputOptions): UseUnifiedInpu
   const submit = useCallback(async () => {
     if (!token) return;
 
-    // ── Q&A only: the chat never runs or offers to run an analysis. ──
-    // Analysis lives in the Trap Analyser tool. Attached files aren't analyzed here (seeing &
-    // discussing them is a separate follow-up). The branches below are retained but inactive
-    // while chatOnly is set.
+    // ── Q&A only: the chat never runs a Trap Analysis report. ──
+    // Analysis lives in the Trap Analyser tool. Attached screenshots/PDFs ARE looked at: the
+    // question goes to /api/chat-with-files and is billed by the UI screens found (1 credit per
+    // 1-10); the question itself is free. The branches below are retained but inactive while
+    // chatOnly is set.
     if (chatOnly) {
       const text = inputText.trim();
       if (files.length > 0) {
-        if (text) chat.addUserMessage(text, 'chat');
+        const attached = [...files];
         setInputText('');
         setFiles([]);
-        chat.addSystemPrompt(
-          "I can't run analyses here — I'm for questions about UI Tenets & Traps. To analyze a " +
-          "design, use the **Trap Analyser** (under the AI Tools menu): upload your screenshot, " +
-          "PDF, or Figma frame there and it'll produce a full report."
-        );
+        await chat.sendMessage(text, attached);
         return;
       }
       if (!text) return;

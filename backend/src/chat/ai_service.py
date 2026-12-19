@@ -50,6 +50,7 @@ class ChatAIService:
         user_message: str,
         system_prompt: str,
         conversation_history: list[dict] | None = None,
+        images: list[dict] | None = None,
     ) -> dict:
         """
         Generate a Claude response with RAG system prompt and conversation history.
@@ -60,6 +61,8 @@ class ChatAIService:
             user_message: The user's current question.
             system_prompt: System prompt with RAG context injected.
             conversation_history: Previous messages [{role, content}, ...].
+            images: Optional image content blocks ({"type": "image", "source": {...}}) the user
+                attached; sent before the question in the same user turn.
 
         Returns:
             Dict with: text, sources (list of URLs), usage (dict with input/output tokens)
@@ -73,7 +76,10 @@ class ChatAIService:
                 for msg in conversation_history
                 if (msg.get("content") or "").strip()
             )
-        messages.append({"role": "user", "content": user_message})
+        if images:
+            messages.append({"role": "user", "content": [*images, {"type": "text", "text": user_message}]})
+        else:
+            messages.append({"role": "user", "content": user_message})
 
         # Opus 4.7/4.8, Sonnet 5, and Fable 5 reject sampling params (temperature → 400); only send
         # temperature to models that accept it (e.g. Haiku), so this service stays correct whichever

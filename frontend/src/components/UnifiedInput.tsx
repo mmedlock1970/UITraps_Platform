@@ -245,7 +245,7 @@ export const UnifiedInput: React.FC<UnifiedInputProps> = ({
         ref={fileInputRef}
         type="file"
         className={styles.hiddenInput}
-        accept=".png,.jpg,.jpeg,.mp4,.mov,.webm,.pdf"
+        accept=".png,.jpg,.jpeg,.webp,.pdf"
         multiple
         onChange={handleFileSelect}
       />

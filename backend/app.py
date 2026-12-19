@@ -2636,6 +2636,140 @@ async def api_chat(
     return result
 
 
+CHAT_ATTACHMENT_MAX_IMAGES = 20          # screenshots + PDF pages in one chat message
+CHAT_DEFAULT_IMAGE_QUESTION = "What UI Traps do you see in this screenshot, and how would you fix them?"
+
+
+@app.post("/api/chat-with-files", response_model=UnifiedAskResponse)
+async def api_chat_with_files(
+    message: str = Form("", description="The question about the attached screenshots"),
+    conversationHistory: str = Form("[]", description="JSON list of earlier {role, content} turns"),
+    files: List[UploadFile] = File(..., description="Screenshots (PNG/JPG/WEBP) or PDFs"),
+    user: dict = Depends(get_current_user),
+):
+    """
+    A chat question with screenshots attached: the assistant looks at them while it answers.
+    Billed like an analysis: 1 credit per 1-10 UI screens found in the attachments (PDF pages are
+    screens too). The question itself is not charged or counted toward the monthly question tally.
+    /api/chat (text only) is unchanged.
+    """
+    text = (message or "").strip() or CHAT_DEFAULT_IMAGE_QUESTION
+    if len(text) > 2000:
+        raise HTTPException(status_code=400, detail="Message too long (max 2000 characters)")
+    if not files:
+        raise HTTPException(status_code=400, detail="Attach at least one screenshot.")
+    try:
+        history = json.loads(conversationHistory or "[]")
+        if not isinstance(history, list):
+            raise ValueError
+        history = [h for h in history if isinstance(h, dict) and h.get("role") in ("user", "assistant")
+                   and isinstance(h.get("content"), str)]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="conversationHistory must be a JSON list.")
+
+    chat_svc = get_chat_service()
+    if chat_svc is None:
+        raise HTTPException(status_code=503, detail="Chat service not configured. Missing ANTHROPIC_API_KEY.")
+
+    uploads = []
+    for f in files:
+        data = await f.read()
+        name = (f.filename or "").lower()
+        ctype = (f.content_type or "").lower()
+        if ctype == "application/pdf" or name.endswith(".pdf"):
+            if len(data) > 50 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="PDF too large (max 50MB)")
+            if not is_pymupdf_available():
+                raise HTTPException(status_code=503, detail="PDFs are not available on this server.")
+            uploads.append(("pdf", data))
+        elif ctype in ("image/png", "image/jpeg", "image/jpg", "image/webp") or name.endswith(
+                (".png", ".jpg", ".jpeg", ".webp")):
+            if len(data) > 10 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail=f"{f.filename} is too large (max 10MB)")
+            if ctype == "image/webp" or name.endswith(".webp"):
+                data, suffix = _webp_to_png(data), ".png"
+            else:
+                suffix = ".png" if (ctype == "image/png" or name.endswith(".png")) else ".jpg"
+            uploads.append((suffix, data))
+        else:
+            raise HTTPException(status_code=400, detail=(
+                f"{f.filename or 'That file'} can't be attached. Use PNG, JPG, WEBP or PDF."))
+
+    _chat_user = str(user.get("id") or user.get("userId", "")) or None
+    analyzer = get_analyzer()
+
+    def _prepare(tmp_dir: str):
+        """Write the attachments out as images, count the UI screens in them, and load them for
+        the model. PDF pages are rendered exactly as the analyzer renders them, so the screen
+        finder answers from its cache when the same file is analyzed later."""
+        paths = []
+        for i, (kind, data) in enumerate(uploads):
+            if kind == "pdf":
+                pdf_path = os.path.join(tmp_dir, f"upload{i}.pdf")
+                with open(pdf_path, "wb") as fh:
+                    fh.write(data)
+                room = CHAT_ATTACHMENT_MAX_IMAGES - len(paths)
+                if room <= 0:
+                    break
+                pages = PdfAnalyzer().convert_pages_to_images(pdf_path, output_dir=tmp_dir, max_pages=room)
+                paths.extend(p for p, _ in pages)
+            else:
+                img_path = os.path.join(tmp_dir, f"upload{i}{kind}")
+                with open(img_path, "wb") as fh:
+                    fh.write(data)
+                paths.append(img_path)
+        paths = paths[:CHAT_ATTACHMENT_MAX_IMAGES]
+        if not paths:
+            raise ValueError("Nothing could be read from the attachment.")
+        found, _usage = screen_groups.find_screens_many(analyzer, paths)
+        return [analyzer._load_image(p) for p in paths], screen_groups.screens_from_found(found)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            images, screens = await asyncio.to_thread(_prepare, tmp_dir)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    # Bill the screens, as an analysis would; no question credit and no question tally.
+    due = credits.credits_for_screens(screens)
+    charge_user = bool(_chat_user) and not _dev_mode_enabled() and not billing.is_exempt(_chat_user)
+    if charge_user:
+        with Session(engine) as session:
+            ok, _remaining, reason = billing.precheck(session, _chat_user, due)
+        if not ok:
+            raise HTTPException(status_code=402, detail=reason)
+
+    try:
+        result = await asyncio.to_thread(chat_svc.handle_chat, text, history, images)
+    except Exception as e:
+        logger.error("Chat (with files) error: %s", e)
+        raise _friendly_api_error(e)
+
+    response = {
+        "success": True,
+        "mode": "chat",
+        "response": result.get("response"),
+        "sources": result.get("sources") or [],
+        "usage": result.get("usage"),
+        "screens_found": screens,
+    }
+    if result.get("degraded"):
+        return response     # no real answer came back: not charged
+    if _chat_user:
+        try:
+            with Session(engine) as session:
+                if charge_user:
+                    charged, remaining = billing.charge(session, _chat_user, due)
+                    log_analysis(session, billing.credit_key(_chat_user), "/api/chat-with-files",
+                                 "chat_screenshot", charged, "success", {"screens": screens})
+                else:
+                    charged, remaining = 0, billing.remaining_analyses(session, _chat_user)
+            response.update(credits_used=charged, credits_remaining=remaining)
+        except Exception:
+            logger.exception("[billing] could not charge chat-with-files for user %s", _chat_user)
+    return response
+
+
 def _webp_to_png(data: bytes) -> bytes:
     """Convert WEBP image bytes to PNG so the downstream analyzer (which accepts PNG/JPEG only)
     can use them. Claude's vision supports WEBP, but the analyzer re-encodes by file extension."""

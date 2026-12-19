@@ -428,6 +428,48 @@ export async function sendChatMessage(options: ChatOptions): Promise<ChatApiResp
   }
 }
 
+export interface ChatWithFilesOptions extends ChatOptions {
+  files: File[];
+}
+
+/** A chat question with screenshots or PDFs attached: the assistant looks at them. Billed by the
+ *  UI screens found (1 credit per 1-10); the question itself is free. */
+export async function sendChatWithFiles(options: ChatWithFilesOptions): Promise<ChatApiResponse> {
+  const { apiEndpoint, token, message, files, conversationHistory = [], signal, timeout = 300000 } = options;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeout);
+  const combinedSignal = signal ? anySignal([signal, controller.signal]) : controller.signal;
+
+  const form = new FormData();
+  form.append('message', message);
+  form.append('conversationHistory', JSON.stringify(conversationHistory));
+  files.forEach(f => form.append('files', f));
+
+  try {
+    const response = await fetch(`${apiEndpoint}/api/chat-with-files`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}` },
+      body: form,
+      signal: combinedSignal,
+    });
+    clearTimeout(timeoutId);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const detail = typeof data.detail === 'string' ? data.detail : data.error;
+      throw new Error(detail || `HTTP ${response.status}`);
+    }
+    return data as ChatApiResponse;
+  } catch (error) {
+    clearTimeout(timeoutId);
+    if (error instanceof Error) {
+      if (error.name === 'AbortError') throw new Error('Request timed out. Please try again.');
+      throw error;
+    }
+    throw new Error('Unknown error occurred');
+  }
+}
+
 export interface UnifiedAskOptions {
   apiEndpoint: string;
   token: string;

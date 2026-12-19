@@ -530,6 +530,10 @@ export interface ChatApiResponse {
   sources: string[];
   usage?: { inputTokens: number; outputTokens: number };
   mode: string;
+  /** Set when screenshots were attached: screens seen, and the credits they cost. */
+  screens_found?: number;
+  credits_used?: number;
+  credits_remaining?: number;
 }
 
 export interface UnifiedAskResponse {
