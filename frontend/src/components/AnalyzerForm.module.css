@@ -948,6 +948,14 @@
   pointer-events: none;
 }
 
+.figmaProblem {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--uitraps-error);
+  line-height: 1.5;
+  margin: 8px 0 0;
+}
+
 .creditInfo {
   font-size: 13px;
   font-weight: 600;

@@ -47,3 +47,20 @@ def test_app_answers_503_with_our_side_message(monkeypatch):
     finally:
         app_module.app.dependency_overrides.pop(app_module.get_current_user, None)
     assert r.status_code == 503 and "not with your file" in r.json()["detail"]
+
+
+def test_private_or_missing_figma_file_gets_a_clear_sharing_message():
+    import requests
+    import app as app_module
+
+    def http_error(code):
+        r = requests.Response()
+        r.status_code = code
+        return requests.HTTPError(f"{code} Client Error", response=r)
+
+    private = app_module._figma_access_error(http_error(403))
+    assert private.status_code == 400 and "Anyone with the link can view" in private.detail
+    missing = app_module._figma_access_error(http_error(404))
+    assert missing.status_code == 400 and "Anyone with the link can view" in missing.detail
+    assert app_module._figma_access_error(http_error(500)) is None
+    assert app_module._figma_access_error(ValueError("module not found")) is None

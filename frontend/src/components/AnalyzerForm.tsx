@@ -239,6 +239,17 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
     credits: number; about: boolean; screens?: number; screenshots?: number; countId?: string;
   } | null>(null);
   const [countingScreens, setCountingScreens] = useState(false);
+  // A Figma link we can't open (private, wrong link, or Figma unreachable): said as soon as it's
+  // pasted, with what to do, instead of only after Run.
+  const [figmaProblem, setFigmaProblem] = useState<string | null>(null);
+  // After fixing the sharing in Figma they come back here: check the same link again then.
+  const [figmaRecheck, setFigmaRecheck] = useState(0);
+  useEffect(() => {
+    if (!figmaProblem) return;
+    const again = () => setFigmaRecheck(n => n + 1);
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  }, [figmaProblem]);
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
@@ -246,6 +257,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
     const images = files.filter(f => f.type.startsWith('image/'));
     const link = figmaLink.trim();
     setCountingScreens(false);
+    setFigmaProblem(null);
 
     // Count the screens (signed in); if that fails, fall back to the size-based estimate.
     const count = (target: { file?: File; figmaUrl?: string }, fallback: () => Promise<{ cost_estimate: { credits: number } }>) => {
@@ -258,7 +270,16 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
         .then(r => {
           if (!cancelled) setCreditEstimate({ credits: r.credits, about: false, screens: r.screens, countId: r.count_id });
         })
-        .catch(() => { if (!cancelled) useFallback(); })
+        .catch((e: unknown) => {
+          if (cancelled) return;
+          const msg = e instanceof Error ? e.message : '';
+          // Our clear "can't open this Figma file" messages are shown as they are.
+          if (target.figmaUrl && /Anyone with the link|reach Figma|That Figma link/i.test(msg)) {
+            setFigmaProblem(msg);
+            return;
+          }
+          useFallback();
+        })
         .finally(() => { if (!cancelled) setCountingScreens(false); });
     };
 
@@ -277,7 +298,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
       setCreditEstimate(null);
     }
     return () => { cancelled = true; controller.abort(); };
-  }, [files, figmaLink, apiEndpoint, token]);
+  }, [files, figmaLink, apiEndpoint, token, figmaRecheck]);
   const hasDesign = files.length > 0 || /node-id=/.test(figmaLink);
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const creditLine = !hasDesign ? null
@@ -542,7 +563,10 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
             {errors.upload && <p className={styles.fieldError}>{errors.upload}</p>}
             {uploadNotice && <p className={styles.fieldHint} role="status">{uploadNotice}</p>}
             {/* Screens and credits for a Figma link: under the link box (uploads show theirs above). */}
-            {creditLine && files.length === 0 && (
+            {figmaProblem && files.length === 0 && (
+              <p className={styles.figmaProblem} role="alert">{figmaProblem}</p>
+            )}
+            {creditLine && files.length === 0 && !figmaProblem && (
               <p className={`${styles.creditInfo} ${countingScreens ? styles.creditInfoBusy : ''}`} role="status" aria-live="polite">
                 {countingScreens && <span className={styles.creditSpinner} aria-hidden="true" />}{creditLine}
               </p>

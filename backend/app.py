@@ -721,6 +721,26 @@ class SiteAnalysisResponse(BaseModel):
 
 # Shown when our own Figma access key has expired: the customer's file is fine, and they can still
 # get their analysis by exporting the frame as a PDF.
+FIGMA_PRIVATE_MESSAGE = (
+    "We can't open this Figma file. It's probably private. In Figma, click Share and set it to "
+    "'Anyone with the link can view', then try again.")
+FIGMA_NOT_FOUND_MESSAGE = (
+    "We couldn't open this Figma file. Check that the link is right and that sharing is set to "
+    "'Anyone with the link can view'.")
+
+
+def _figma_access_error(e: Exception) -> Optional[HTTPException]:
+    """A Figma file we may not open (403) or cannot find (404; Figma also says this for some
+    private files) -> a 400 that tells the user what to do. None for anything else."""
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    msg = str(e)
+    if status == 403 or (status is None and "403" in msg):
+        return HTTPException(status_code=400, detail=FIGMA_PRIVATE_MESSAGE)
+    if status == 404 or (status is None and "404" in msg):
+        return HTTPException(status_code=400, detail=FIGMA_NOT_FOUND_MESSAGE)
+    return None
+
+
 FIGMA_UNAVAILABLE_MESSAGE = (
     "We can't reach Figma right now (a problem on our side, not with your file or its sharing "
     "settings). Please export the frame as a PDF or PNG and upload that instead, or try again later.")
@@ -1717,6 +1737,12 @@ async def count_screens(
         raise HTTPException(status_code=400, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except FigmaTokenExpired:
+        raise   # app-level handler: 503 "a problem on our side"
+    except Exception as e:
+        if url and (_access := _figma_access_error(e)):
+            raise _access
+        raise
 
     screens = screen_groups.screens_from_found(found)
     credits_due = credits.credits_for_screens(screens)
@@ -1929,6 +1955,8 @@ async def analyze_figma(
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
             logger.error(f"Figma analysis error: {e}")
+            if (_access := _figma_access_error(e)):
+                raise _access
             raise HTTPException(status_code=500, detail=f"Figma analysis failed: {str(e)}")
 
 
@@ -3280,16 +3308,8 @@ async def unified_ask(
                         status_code=401,
                         detail="Figma access token has expired or is invalid. Please contact support."
                     )
-                if '403' in _err_str or 'Forbidden' in _err_str.lower():
-                    raise HTTPException(
-                        status_code=403,
-                        detail="This Figma file is private. In Figma, go to Share → set to 'Anyone with the link can view', then try again."
-                    )
-                if '404' in _err_str or 'Not Found' in _err_str:
-                    raise HTTPException(
-                        status_code=404,
-                        detail="Figma file not found. Check that the link is correct and the file still exists."
-                    )
+                if (_access := _figma_access_error(_e)):
+                    raise _access
                 raise HTTPException(status_code=500, detail=f"Flow analysis failed: {_err_str}")
 
         # ── PDF path: convert pages to images, then route through normal pipeline ──
