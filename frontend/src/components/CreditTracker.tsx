@@ -28,7 +28,7 @@ export const CreditTracker: React.FC<CreditTrackerProps> = ({ monthlyLeft, purch
       Purchased <b className={`${styles.compactNum} ${purchasedLeft <= 0 ? styles.numEmpty : ''}`}>{purchasedLeft}</b>
     </span>
     {purchaseUrl && (
-      <a className={styles.compactBuy} href={purchaseUrl} target="_top" rel="noopener">Purchase more</a>
+      <a className={styles.compactBuy} href={purchaseUrl} target="_top" rel="noopener">Get more</a>
     )}
   </div>
 ) : (
@@ -52,7 +52,7 @@ export const CreditTracker: React.FC<CreditTrackerProps> = ({ monthlyLeft, purch
   </div>
   {purchaseUrl && (
     <a className={styles.buy} href={purchaseUrl} target="_top" rel="noopener">
-      Purchase more
+      Get more
     </a>
   )}
   </div>
