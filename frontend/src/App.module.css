@@ -443,7 +443,7 @@
 .chatHero {
   width: 100%;
   max-width: 780px;
-  margin: 48px auto 0;
+  margin: 15px auto 0;   /* box lines up with the Analyzer form below History (Steve) */
   text-align: center;
 }
 

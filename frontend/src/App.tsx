@@ -942,7 +942,6 @@ export const App: React.FC = () => {
           isEmpty ? (
             <div className={styles.centeredLayout}>
               <div className={styles.chatHero}>
-                <h2 className={styles.chatHeroTitle}>What can I help you with?</h2>
                 <UnifiedInput
                 centered
                 variant="hero"

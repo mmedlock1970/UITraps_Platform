@@ -402,3 +402,8 @@
 .container:not(.hero) .aboveRight {
   padding-right: 52px;
 }
+
+/* Chat start screen: same gap above the box as the Analyzer's credits line above its form. */
+.hero .aboveRight {
+  margin-bottom: 16px;
+}
