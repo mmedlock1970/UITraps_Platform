@@ -280,7 +280,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const creditLine = !hasDesign ? null
     : countingScreens
-      ? 'Counting the screens…'
+      ? 'Analyzing file…'
     : creditEstimate
       ? (creditEstimate.screens != null ? `${plural(creditEstimate.screens, 'screen')} found · `
           : creditEstimate.screenshots != null ? `${plural(creditEstimate.screenshots, 'screenshot')} · ` : '')
