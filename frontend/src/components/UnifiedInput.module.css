@@ -285,3 +285,108 @@
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ── Hero card: the Chat Assistant's start screen ── */
+.hero {
+  max-width: none;
+  margin: 0 auto;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.heroCard {
+  width: 100%;
+  background: var(--uitraps-bg);
+  border: 1px solid var(--uitraps-border);
+  border-radius: 18px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.07);
+  padding: 16px 16px 12px 20px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.heroCard:focus-within {
+  border-color: #b7c2f4;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.07), 0 0 0 3px rgba(91, 110, 225, 0.12);
+}
+
+.heroCard.dragging {
+  border-color: #5b6ee1;
+}
+
+.heroTextarea {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font: inherit;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--uitraps-text);
+  padding: 2px 0 8px;
+}
+
+.heroTextarea::placeholder {
+  color: var(--uitraps-text-muted);
+}
+
+.heroBar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.heroAdd {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid var(--uitraps-border);
+  background: var(--uitraps-bg);
+  color: var(--uitraps-text);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.heroAdd:hover:not(:disabled) {
+  background: var(--uitraps-bg-secondary);
+}
+
+.heroHint {
+  flex: 1;
+  font-size: 13px;
+  color: var(--uitraps-text-secondary);
+}
+
+.heroSend {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 0;
+  background: #5b6ee1;
+  color: #fff;
+  font-size: 18px;
+  cursor: pointer;
+  transition: background 0.15s, opacity 0.15s;
+}
+
+.heroSend:disabled {
+  background: #dfe3fb;
+  cursor: default;
+}
+
+.heroAdd:focus-visible,
+.heroSend:focus-visible {
+  outline: 2px solid #5b6ee1;
+  outline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  .heroHint { font-size: 12px; }
+}

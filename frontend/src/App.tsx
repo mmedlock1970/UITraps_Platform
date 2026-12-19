@@ -136,11 +136,19 @@ const TAB_MODES: Record<string, AppView[]> = {
   // "Ask me anything" page
   ask: ['chat', 'pastchats'],
 };
+// Starter questions under the Chat Assistant's question box (Steve, 2026-12-19). A click asks it.
+const CHAT_SUGGESTIONS = [
+  'Users keep missing a button. Which Trap is that?',
+  'How do I run a Trap Analysis?',
+  'Which Traps apply to AI chat interfaces?',
+  'Invisible vs. Effectively Invisible Element?',
+];
+
 const TAB_LABELS: Record<string, string> = {
   form: 'Analyze a design',
   history: 'See past analyses',
   chat: 'Ask a question',
-  pastchats: 'See past chats',
+  pastchats: 'Past chats',
 };
 
 interface ActiveReport {
@@ -531,6 +539,15 @@ export const App: React.FC = () => {
     onStartTaskCapture: handleStartTaskCapture,
     chatOnly: true,  // chat is Q&A only — analysis happens in the Trap Analyser tool
   });
+  // A starter question was clicked: send it once it's in the box.
+  const [pendingSuggestion, setPendingSuggestion] = useState<string | null>(null);
+  useEffect(() => {
+    if (pendingSuggestion && unified.inputText === pendingSuggestion) {
+      setPendingSuggestion(null);
+      void unified.submit();
+    }
+  }, [pendingSuggestion, unified.inputText]);  // eslint-disable-line react-hooks/exhaustive-deps
+
   // Questions use credits too: refresh the tracker when an answer finishes.
   useEffect(() => {
     if (!unified.isLoading && unified.messages.length > 0) refreshUsage();
@@ -796,8 +813,17 @@ export const App: React.FC = () => {
                 {TAB_LABELS[t]}
               </button>
             ))}
-            {/* Remaining credits, right-justified in the tab row, above the line. */}
-            {creditTracker && <div className={styles.compactTracker}>{creditTracker}</div>}
+            {/* Analyzer: remaining credits, right-justified in the tab row. (Hidden on Chat for now.) */}
+            {creditTracker && view !== 'chat' && view !== 'pastchats' && (
+              <div className={styles.compactTracker}>{creditTracker}</div>
+            )}
+            {/* Chat: "+ New chat", right-justified in the tab row. */}
+            {(view === 'chat' || view === 'pastchats') && (
+              <button type="button" className={styles.newChatBtn}
+                onClick={() => { unified.clearHistory(); setView('chat'); }}>
+                + New chat
+              </button>
+            )}
           </div>
         )}
         {/* Separator line when there is no tab row */}
@@ -805,11 +831,6 @@ export const App: React.FC = () => {
         {/* Sub-action rows — hidden while an analysis is running */}
         {!isFormAnalyzing && (
           <>
-            {view === 'chat' && !isEmpty && (
-              <div className={styles.subTabActions}>
-                <button className={styles.reportBtn} onClick={() => unified.clearHistory()}>Start new chat</button>
-              </div>
-            )}
             {view === 'report' && (
               <div className={styles.reportActions}>
                 {reportFromHistory ? (
@@ -873,14 +894,13 @@ export const App: React.FC = () => {
         {view === 'chat' && (
           isEmpty ? (
             <div className={styles.centeredLayout}>
-              <div className={`${styles.chatPageContent} ${styles.chatWithTracker}`}>
-                <div className={styles.chatMain}>
-                <div className={styles.chatPageIntro}>
-                  <p className={styles.chatPageSubtitle}>Ask anything about UI Tenets &amp; Traps, or describe an interface issue and I'll identify the relevant Traps.</p>
-                </div>
+              <div className={styles.chatHero}>
+                <h2 className={styles.chatHeroTitle}>What can I help you with?</h2>
+                <p className={styles.chatHeroSubtitle}>Ask anything about UI Tenets &amp; Traps, or describe an interface issue and I'll identify the relevant Traps and suggest fixes.</p>
                 <UnifiedInput
                 centered
-                placeholder=""
+                variant="hero"
+                placeholder="Describe an issue or ask a question..."
                 inputText={unified.inputText}
                 onInputTextChange={unified.setInputText}
                 files={unified.files}
@@ -899,7 +919,16 @@ export const App: React.FC = () => {
                 isLoading={unified.isLoading}
                 onSubmit={unified.submit}
               />
+                <div className={styles.chatChips}>
+                  {CHAT_SUGGESTIONS.map(q => (
+                    <button key={q} type="button" className={styles.chatChip}
+                      disabled={unified.isLoading}
+                      onClick={() => { unified.setInputText(q); setPendingSuggestion(q); }}>
+                      {q}
+                    </button>
+                  ))}
                 </div>
+                <p className={styles.chatDisclaimer}>The Chat Assistant is in beta and can make mistakes. Check important answers against the Trap Cards.</p>
               </div>
             </div>
           ) : (

@@ -302,18 +302,6 @@
 }
 
 
-/* AI credits remaining (CreditTracker): right of the Chat page's intro and question box. */
-.chatWithTracker {
-  display: flex;
-  align-items: flex-start;
-  gap: 40px;
-}
-
-.chatMain {
-  flex: 1;
-  min-width: 0;
-}
-
 .compactTracker {
   margin-left: auto;    /* right end of the tab row, above the line */
   min-width: 0;
@@ -332,8 +320,7 @@
 }
 
 @media (max-width: 720px) {
-  .chatWithTracker { flex-direction: column-reverse; gap: 18px; }
-  .chatTracker { width: 100%; }
+  .chatHeroTitle { font-size: 24px; }
 }
 
 .tab {
@@ -391,3 +378,83 @@
   margin: 0;
 }
 
+
+
+/* ── Chat Assistant start screen (Steve, 2026-12-19) ── */
+.newChatBtn {
+  margin-left: auto;
+  padding: 6px 14px;
+  border: 1px solid var(--uitraps-border);
+  border-radius: 999px;
+  background: var(--uitraps-bg);
+  color: var(--uitraps-text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.newChatBtn:hover {
+  background: var(--uitraps-bg-secondary);
+}
+
+.chatHero {
+  width: 100%;
+  max-width: 780px;
+  margin: 48px auto 0;
+  text-align: center;
+}
+
+.chatHeroTitle {
+  font-family: var(--uitraps-font-heading);
+  font-size: 30px;
+  font-weight: 700;
+  color: var(--uitraps-text);
+  margin: 0 0 12px;
+  line-height: 1.15;
+}
+
+.chatHeroSubtitle {
+  font-size: 16.5px;
+  line-height: 1.55;
+  color: var(--uitraps-text-secondary);
+  max-width: 560px;
+  margin: 0 auto 28px;
+}
+
+.chatChips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.chatChip {
+  padding: 8px 16px;
+  border: 1px solid var(--uitraps-border);
+  border-radius: 999px;
+  background: var(--uitraps-bg);
+  color: var(--uitraps-text);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.chatChip:hover:not(:disabled) {
+  background: var(--uitraps-bg-secondary);
+  border-color: var(--uitraps-text-muted);
+}
+
+.chatChip:focus-visible,
+.newChatBtn:focus-visible {
+  outline: 2px solid #5b6ee1;
+  outline-offset: 2px;
+}
+
+.chatDisclaimer {
+  margin: 26px 0 0;
+  font-size: 13px;
+  color: var(--uitraps-text-muted);
+}

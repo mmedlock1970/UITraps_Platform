@@ -32,6 +32,8 @@ interface UnifiedInputProps {
   onSubmit: () => void;
   centered?: boolean;
   placeholder?: string;
+  /** "hero": the Chat Assistant's start screen: one large card, text on top, attach and send below. */
+  variant?: 'default' | 'hero';
 }
 
 // Accepted file types for analysis
@@ -78,6 +80,7 @@ export const UnifiedInput: React.FC<UnifiedInputProps> = ({
   onSubmit,
   centered = false,
   placeholder,
+  variant = 'default',
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -140,7 +143,7 @@ export const UnifiedInput: React.FC<UnifiedInputProps> = ({
   }, [onInputTextChange]);
 
   return (
-    <div className={`${styles.container} ${centered ? styles.centered : ''}`}>
+    <div className={`${styles.container} ${centered ? styles.centered : ''} ${variant === 'hero' ? styles.hero : ''}`}>
       {/* File previews */}
       {files.length > 0 && (
         <div className={styles.filePreviews}>
@@ -156,7 +159,43 @@ export const UnifiedInput: React.FC<UnifiedInputProps> = ({
         </div>
       )}
 
+      {/* Hero card (Chat start screen) */}
+      {variant === 'hero' && (
+        <div className={`${styles.heroCard} ${isDragging ? styles.dragging : ''}`}
+          onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+          <textarea
+            ref={textareaRef}
+            className={styles.heroTextarea}
+            placeholder={placeholder || 'Describe an issue or ask a question...'}
+            aria-label="Your question"
+            value={inputText}
+            onChange={handleTextChange}
+            onKeyDown={handleKeyDown}
+            disabled={isLoading}
+            rows={2}
+          />
+          <div className={styles.heroBar}>
+            <button
+              className={styles.heroAdd}
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isLoading}
+              type="button"
+              aria-label="Attach a screenshot"
+            >+</button>
+            <span className={styles.heroHint}>Attach a screenshot for more specific answers</span>
+            <button
+              className={styles.heroSend}
+              onClick={onSubmit}
+              disabled={isLoading || detectedMode === 'idle'}
+              type="button"
+              aria-label="Send"
+            >{isLoading ? '…' : '→'}</button>
+          </div>
+        </div>
+      )}
+
       {/* Main input row */}
+      {variant !== 'hero' && (
       <div className={styles.inputRow}>
         <div className={styles.textareaWrapper}>
           <button
@@ -198,6 +237,7 @@ export const UnifiedInput: React.FC<UnifiedInputProps> = ({
           {isLoading ? '...' : '→'}
         </button>
       </div>
+      )}
 
 
       {/* Hidden file input */}
