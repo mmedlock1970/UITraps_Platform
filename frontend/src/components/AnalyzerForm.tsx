@@ -448,9 +448,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
     <form className={styles.form} onSubmit={handleSubmit} noValidate>
 
       <div className={styles.intro}>
-        <p className={styles.introSubtitle}>
-          Complete the form below to get a structured analysis of up to 20 related screens. Add one Figma frame, PDF, PNG, etc. that includes a multiscreen flow, or upload a series of screens as individual screenshots.
-        </p>
+        {/* The intro text lives on the WordPress page (Steve, 2026-12-19). */}
         {/* "Required fields" on the left; remaining credits on the right, just above the form. */}
         <div className={styles.introFoot}>
           <div className={styles.requiredNote}>
