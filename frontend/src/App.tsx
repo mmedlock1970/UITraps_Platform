@@ -167,7 +167,7 @@ export const App: React.FC = () => {
   // ?theme=light|dark   → sets initial theme, hides toggle
   // postMessage { type: 'uitraps-theme', theme: 'light'|'dark' } → live theme updates
   const _params = new URLSearchParams(window.location.search);
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+  const [requestedTheme, setTheme] = useState<'light' | 'dark'>(() => {
     const p = _params.get('theme');
     if (p === 'dark') return 'dark';
     if (p === 'light') return 'light';
@@ -175,6 +175,19 @@ export const App: React.FC = () => {
     // postMessage({type:'uitraps-theme'}) still overrides (e.g. the WordPress host forcing dark).
     return 'light';
   });
+  // Phones and tablets always get the light theme, whatever the page asks for (Steve, 2026-12-20):
+  // the site's dark mode follows the phone's setting, and the tools should not. Judged by the
+  // device (touch screen, or a small screen), not by the iframe's width.
+  const [onMobile] = useState(() => {
+    try {
+      return window.matchMedia('(hover: none) and (pointer: coarse)').matches || window.screen.width <= 820;
+    } catch { return false; }
+  });
+  const theme: 'light' | 'dark' = onMobile ? 'light' : requestedTheme;
+  // Tell the browser too, so a phone's own "darken web pages" setting leaves the tools alone.
+  useEffect(() => {
+    document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'only light';
+  }, [theme]);
   const _mode = _params.get('mode');
   // The tabs to show for this mode: a multi-tab mode from TAB_MODES; the full three tabs when
   // no mode is given; or none (single locked view) for any other explicit mode value.
