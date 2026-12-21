@@ -165,38 +165,63 @@ def _tenet_pill_html(trap_name: str, tenet: str) -> str:
 # ── Trap card images ──────────────────────────────────────────────────────────
 _TRAP_CARDS_DIR = Path(__file__).parent.parent / 'data' / 'trap_cards'
 
+# Card art (Steve, 2026-12-21): one file per Trap, named after the Trap (checked by eye).
 _TRAP_CARD_FILENAMES: Dict[str, str] = {
-    "INVISIBLE ELEMENT":             "Final_op1_understandable_01_front.png",
-    "EFFECTIVELY INVISIBLE ELEMENT": "Final_op1_understandable_02_front.png",
-    "DISTRACTION":                   "Final_op1_understandable_03_front.png",
-    "UNCOMPREHENDED ELEMENT":        "Final_op1_understandable_04_front.png",
-    "INVITING DEAD END":             "Final_op1_understandable_05_front.png",
-    "POOR GROUPING":                 "Final_op1_understandable_06_front.png",
-    "FORCED SYNTAX":                 "Final_op1_understandable_07_front.png",
-    "MEMORY CHALLENGE":              "Final_op1_understandable_08_front.png",
-    "FEEDBACK FAILURE":              "Final_op1_understandable_09_front.png",
-    "PHYSICAL CHALLENGE":            "Final_op1_comfortable_01_front.png",
-    "ACCIDENTAL ACTIVATION":         "Final_op1_comfortable_02_front.png",
-    "SLOW OR NO RESPONSE":           "Final_op1_responsive_01_front.png",
-    "CAPTIVE WAIT":                  "Final_op1_responsive_02_front.png",
-    "UNNECESSARY STEPS":             "Final_op1_efficient_01_front.png",
-    "INFORMATION OVERLOAD":          "Final_op1_efficient_02_front.png",
-    "SYSTEM AMNESIA":                "Final_op1_efficient_03_front.png",
-    "BAD PREDICTION":                "Final_op1_accurate_02_front.png",
-    "INCORRECT INFORMATION":         "Final_op1_accurate_01_front.png",
-    "IRREVERSIBLE ACTION":           "Final_op1_protective_01_front.png",
-    "UNWANTED DISCLOSURE":           "Final_op1_protective_02_front.png",
-    "DATA LOSS":                     "Final_op1_protective_03_front.png",
-    "GRATUITOUS REDUNDANCY":         "Final_op1_habituating_01_front.png",
-    "VARIABLE OUTCOME":              "Final_op1_habituating_02_front.png",
-    "WANDERING ELEMENT":             "Final_op1_habituating_03_front.png",
-    "INCONSISTENT APPEARANCE":       "Final_op1_habituating_04_front.png",
-    "AMBIGUOUS HOME":                "Final_op1_habituating_05_front.png",
-    "POOR AESTHETIC":                "Final_op1_beautiful_01_front.png",
+    "INVISIBLE ELEMENT":             "Invisible Element.png",
+    "EFFECTIVELY INVISIBLE ELEMENT": "Effectively Invisible Element.png",
+    "DISTRACTION":                   "Distraction.png",
+    "UNCOMPREHENDED ELEMENT":        "Uncomprehended Element.png",
+    "INVITING DEAD END":             "Inviting Dead End.png",
+    "POOR GROUPING":                 "Poor Grouping.png",
+    "FORCED SYNTAX":                 "Forced Syntax.png",
+    "MEMORY CHALLENGE":              "Memory Challenge.png",
+    "FEEDBACK FAILURE":              "Feedback Failure.png",
+    "PHYSICAL CHALLENGE":            "Physical Challenge.png",
+    "ACCIDENTAL ACTIVATION":         "Accidental Activation.png",
+    "SLOW OR NO RESPONSE":           "Slow or No Response.png",
+    "CAPTIVE WAIT":                  "Captive Wait.png",
+    "UNNECESSARY STEPS":             "Unnecessary Steps.png",
+    "INFORMATION OVERLOAD":          "Information Overload.png",
+    "SYSTEM AMNESIA":                "System Amnesia.png",
+    "BAD PREDICTION":                "Bad Prediction.png",
+    "INCORRECT INFORMATION":         "Incorrect Information.png",
+    "IRREVERSIBLE ACTION":           "Irreversible Action.png",
+    "UNWANTED DISCLOSURE":           "Unwanted Disclosure.png",
+    "DATA LOSS":                     "Data Loss.png",
+    "GRATUITOUS REDUNDANCY":         "Gratuitous Redundancy.png",
+    "VARIABLE OUTCOME":              "Variable Outcome.png",
+    "WANDERING ELEMENT":             "Wandering Element.png",
+    "INCONSISTENT APPEARANCE":       "Inconsistent Appearance.png",
+    "AMBIGUOUS HOME":                "Ambiguous Home.png",
+    "POOR AESTHETIC":                "Poor Aesthetic.png",
     # v1-lineage names share their v2 counterpart's card art (so v1.0 By-Trap gets full coverage).
-    "UNNECESSARY STEP":              "Final_op1_efficient_01_front.png",
-    "UNATTRACTIVE APPEARANCE":       "Final_op1_beautiful_01_front.png",
+    "UNNECESSARY STEP":              "Unnecessary Steps.png",
+    "UNATTRACTIVE APPEARANCE":       "Poor Aesthetic.png",
 }
+
+
+_CARD_MAX_WIDTH = 600   # shown at ~134px, ~281px on hover: 600 stays sharp on high-density screens
+
+
+def _card_png_bytes(path: Path) -> bytes:
+    """The card image, shrunk to _CARD_MAX_WIDTH: every report embeds its cards, so full-size art
+    would make reports needlessly heavy. The original files are left as they are."""
+    raw = path.read_bytes()
+    try:
+        from PIL import Image
+        import io
+        with Image.open(io.BytesIO(raw)) as img:
+            if img.width <= _CARD_MAX_WIDTH:
+                return raw
+            h = round(img.height * _CARD_MAX_WIDTH / img.width)
+            small = img.convert("RGBA").resize((_CARD_MAX_WIDTH, h), Image.LANCZOS)
+            # Flat-colour art: 256 colours look identical and are ~5x smaller.
+            small = small.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
+            buf = io.BytesIO()
+            small.save(buf, format="PNG", optimize=True)
+            return buf.getvalue()
+    except Exception:
+        return raw
 
 
 def _load_trap_card_images() -> Dict[str, str]:
@@ -206,7 +231,7 @@ def _load_trap_card_images() -> Dict[str, str]:
         norm = _normalize_trap_name(raw_name)
         path = _TRAP_CARDS_DIR / filename
         try:
-            data = base64.b64encode(path.read_bytes()).decode('ascii')
+            data = base64.b64encode(_card_png_bytes(path)).decode('ascii')
             result[norm] = f"data:image/png;base64,{data}"
         except OSError:
             pass
