@@ -1088,10 +1088,9 @@ def get_report_base_css() -> str:
             width: 130px;
             flex-shrink: 0;
             margin: 0 22px 0 0;
-            border-radius: 8px;
             display: block;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.18);
-            transition: transform 0.2s ease, box-shadow 0.2s ease;
+            filter: drop-shadow(0 2px 5px rgba(0,0,0,0.18));   /* follows the art's own rounded corners */
+            transition: transform 0.2s ease, filter 0.2s ease;
             cursor: zoom-in;
             position: relative;
             z-index: 1;
@@ -1100,7 +1099,7 @@ def get_report_base_css() -> str:
             transform: scale(1.8);
             transform-origin: top left;
             z-index: 100;
-            box-shadow: 0 8px 28px rgba(0,0,0,0.28);
+            filter: drop-shadow(0 8px 16px rgba(0,0,0,0.28));
         }
         .issue-card-body {
             flex: 1;
@@ -1932,10 +1931,9 @@ def format_report_as_html(
             width: 130px;
             flex-shrink: 0;
             margin: 0 22px 0 0;
-            border-radius: 8px;
             display: block;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.18);
-            transition: transform 0.2s ease, box-shadow 0.2s ease;
+            filter: drop-shadow(0 2px 5px rgba(0,0,0,0.18));   /* follows the art's own rounded corners */
+            transition: transform 0.2s ease, filter 0.2s ease;
             cursor: zoom-in;
             position: relative;
             z-index: 1;
@@ -1944,7 +1942,7 @@ def format_report_as_html(
             transform: scale(1.8);
             transform-origin: top left;
             z-index: 100;
-            box-shadow: 0 8px 28px rgba(0,0,0,0.28);
+            filter: drop-shadow(0 8px 16px rgba(0,0,0,0.28));
         }
         /* Content column — takes remaining width, never wraps under image */
         .issue-card-body {
@@ -3204,8 +3202,8 @@ table.scorecard{border-collapse:separate;border-spacing:0;width:100%;min-width:4
 /* Cards that show a Trap's card artwork in the rail (By-Trap and By-Issue alike): narrow the
    rail to the card width so there's no dead space between the card and the description. */
 .card.card-trapart{--rail:136px;column-gap:20px}
-.trap-card-img{display:block;width:100%;max-width:134px;border-radius:10px;box-shadow:0 1px 5px rgba(0,0,0,.12);cursor:zoom-in;transition:transform .18s ease,box-shadow .18s ease;transform-origin:top left}
-.trap-card-img:hover{transform:scale(2.1);box-shadow:0 12px 34px rgba(0,0,0,.32);position:relative;z-index:30}
+.trap-card-img{display:block;width:100%;max-width:134px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.14));cursor:zoom-in;transition:transform .18s ease,filter .18s ease;transform-origin:top left}
+.trap-card-img:hover{transform:scale(2.1);filter:drop-shadow(0 8px 18px rgba(0,0,0,.30));position:relative;z-index:30}
 @media (prefers-reduced-motion:reduce){.trap-card-img{transition:none}}
 /* Task grouping in the By-Trap 'Traps identified' section. */
 .task-group+.task-group{margin-top:30px}
