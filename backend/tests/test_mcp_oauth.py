@@ -82,11 +82,15 @@ def client():
         yield c
 
 
-def _sign_in(client, wp, email="Sub@Example.com", code_override=None):
-    reg = client.post("/register", json={"redirect_uris": [REDIRECT], "client_name": "Claude",
-                                         "token_endpoint_auth_method": "none"})
+def _sign_in(client, wp, email="Sub@Example.com", code_override=None, auth_method="none", reg_out=None):
+    meta = {"redirect_uris": [REDIRECT], "client_name": "Claude"}
+    if auth_method is not None:
+        meta["token_endpoint_auth_method"] = auth_method
+    reg = client.post("/register", json=meta)
     assert reg.status_code == 201, reg.text
     client_id = reg.json()["client_id"]
+    if reg_out is not None:
+        reg_out.update(reg.json())
 
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -297,3 +301,34 @@ def test_shared_allowance_draws_from_website_pool(client, wp):
     finally:
         mcp_api_key.reset(tok)
     wp["limit"] = 100
+
+
+# ── Apps that send their id/secret in a Basic header (Figma) ──────────────────
+
+@pytest.mark.parametrize("auth_method", ["client_secret_basic", None])
+def test_code_swap_with_basic_header_only(client, wp, auth_method):
+    """Figma-style: the client id and secret only in 'Authorization: Basic', not in the form.
+    Works whether the app registered as client_secret_basic or didn't say (library default: post)."""
+    reg = {}
+    client_id, verifier, resp = _sign_in(client, wp, email=f"basic-{auth_method}@example.com",
+                                         auth_method=auth_method, reg_out=reg)
+    assert resp.status_code == 302, resp.text
+    code = parse_qs(urlparse(resp.headers["location"]).query)["code"][0]
+    basic = base64.b64encode(f"{client_id}:{reg['client_secret']}".encode()).decode()
+    tok = client.post("/token", data={"grant_type": "authorization_code", "code": code,
+                                      "redirect_uri": REDIRECT, "code_verifier": verifier},
+                      headers={"Authorization": f"Basic {basic}"})
+    assert tok.status_code == 200, tok.text
+    assert tok.json()["access_token"].startswith("uitr_at_")
+
+
+def test_basic_header_with_wrong_secret_still_refused(client, wp):
+    reg = {}
+    client_id, verifier, resp = _sign_in(client, wp, email="wrongsecret@example.com",
+                                         auth_method="client_secret_basic", reg_out=reg)
+    code = parse_qs(urlparse(resp.headers["location"]).query)["code"][0]
+    basic = base64.b64encode(f"{client_id}:not-the-secret".encode()).decode()
+    tok = client.post("/token", data={"grant_type": "authorization_code", "code": code,
+                                      "redirect_uri": REDIRECT, "code_verifier": verifier},
+                      headers={"Authorization": f"Basic {basic}"})
+    assert tok.status_code == 401

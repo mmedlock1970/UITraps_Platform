@@ -480,6 +480,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Connector sign-in: accept the app's id/secret from a Basic header too (Figma), and log failed
+# code swaps. See src/oauth_compat.py.
+from src.oauth_compat import OAuthClientCompat
+app.add_middleware(OAuthClientCompat)
+
 # --- MCP auth middleware ---
 # Validates API keys for all /mcp/* requests before the MCP sub-app sees them.
 # The authenticated key is stored in a contextvar so tools can track usage.
