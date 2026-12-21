@@ -2664,6 +2664,99 @@ async def api_chat(
     return result
 
 
+# ── Upload links for the connector (src/upload_links.py) ──────────────────────
+# A screenshot pasted into a Claude chat can't reach a connector tool, so the connector's
+# get_upload_link hands the user /upload/<id>: they drop their files here, then tell Claude.
+
+_UPLOAD_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Upload for your Trap Analysis</title>
+<style>
+ :root{color-scheme:only light}
+ body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f6f7f9;color:#1d1d1f}
+ main{max-width:560px;margin:48px auto;padding:0 20px}
+ h1{font-size:22px;margin:0 0 8px} p{line-height:1.5;color:#4a4a55;margin:0 0 16px}
+ .drop{border:2px dashed #c9ccd4;border-radius:14px;background:#fff;padding:40px 20px;text-align:center;cursor:pointer}
+ .drop.over{border-color:#5b6ee1;background:#f3f5ff}
+ .hint{font-size:13px;color:#777;margin-top:6px}
+ ul{padding-left:20px;font-size:14px;color:#333}
+ button{margin-top:16px;padding:11px 22px;border:0;border-radius:999px;background:#5b6ee1;color:#fff;font-size:15px;cursor:pointer}
+ button:disabled{background:#c9cff5;cursor:default}
+ .msg{margin-top:16px;font-weight:600} .ok{color:#1f7a3a} .err{color:#c0392b}
+</style></head><body><main>
+<h1>Upload for your Trap Analysis</h1>
+<p>Add the screenshots you want analyzed (up to 20, in order), or one PDF. Then go back to Claude and say you're done.</p>
+<div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose files">
+ <strong>Click to choose files</strong> or drag them here<div class="hint">PNG · JPG · WEBP · PDF</div></div>
+<input type="file" id="pick" accept=".png,.jpg,.jpeg,.webp,.pdf" multiple hidden>
+<ul id="list"></ul>
+<button id="send" disabled>Upload</button>
+<div class="msg" id="msg" role="status" aria-live="polite"></div>
+<script>
+const drop=document.getElementById('drop'),pick=document.getElementById('pick'),list=document.getElementById('list'),
+ send=document.getElementById('send'),msg=document.getElementById('msg');let files=[];
+function show(){list.innerHTML='';files.forEach(f=>{const li=document.createElement('li');li.textContent=f.name;list.appendChild(li)});send.disabled=!files.length;msg.textContent=''}
+function add(fl){files=files.concat([...fl].filter(f=>/\\.(png|jpe?g|webp|pdf)$/i.test(f.name)));show()}
+drop.onclick=()=>pick.click();drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick.click()}};
+pick.onchange=()=>{add(pick.files);pick.value=''};
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');add(e.dataTransfer.files)};
+send.onclick=async()=>{send.disabled=true;msg.className='msg';msg.textContent='Uploading…';
+ const fd=new FormData();files.forEach(f=>fd.append('files',f));
+ try{const r=await fetch(location.pathname,{method:'POST',body:fd});const d=await r.json().catch(()=>({}));
+  if(r.ok){msg.className='msg ok';msg.textContent='Uploaded '+d.count+' file'+(d.count===1?'':'s')+'. Go back to Claude and say you’re done.';files=[];list.innerHTML=''}
+  else{msg.className='msg err';msg.textContent=d.detail||'Upload failed. Please try again.';send.disabled=false}}
+ catch(e){msg.className='msg err';msg.textContent='Upload failed. Please try again.';send.disabled=false}};
+</script></main></body></html>"""
+
+_UPLOAD_GONE_PAGE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Upload link expired</title></head><body style="font-family:sans-serif;max-width:560px;margin:48px auto;padding:0 20px">
+<h1 style="font-size:22px">This upload link has expired</h1>
+<p>Upload links work for 30 minutes. Go back to Claude and ask for a new one.</p></body></html>"""
+
+
+@app.get("/upload/{link_id}", response_class=HTMLResponse)
+async def upload_page(link_id: str):
+    """The page a connector user drops screenshots on (link from the get_upload_link tool)."""
+    from src import upload_links
+    headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}
+    if not upload_links.exists(link_id):
+        return HTMLResponse(_UPLOAD_GONE_PAGE, status_code=404, headers=headers)
+    return HTMLResponse(_UPLOAD_PAGE, headers=headers)
+
+
+@app.post("/upload/{link_id}")
+async def upload_files(link_id: str, files: List[UploadFile] = File(...)):
+    """Receive the files for an upload link. No sign-in: the long random link id is the secret, and
+    only the connector user who made the link can analyze what's uploaded (src/upload_links.py)."""
+    from src import upload_links
+    if not upload_links.exists(link_id):
+        raise HTTPException(status_code=404, detail="This upload link has expired. Ask Claude for a new one.")
+    received = []
+    for f in files[: upload_links.MAX_IMAGES + 1]:
+        name = f.filename or "file"
+        lower = name.lower()
+        ctype = (f.content_type or "").lower()
+        data = await f.read(upload_links.MAX_PDF_BYTES + 1)
+        if ctype == "application/pdf" or lower.endswith(".pdf"):
+            received.append((name, "pdf", data))
+        elif ctype in ("image/png", "image/jpeg", "image/jpg", "image/webp") or lower.endswith(
+                (".png", ".jpg", ".jpeg", ".webp")):
+            if ctype == "image/webp" or lower.endswith(".webp"):
+                try:
+                    data, name = _webp_to_png(data), os.path.splitext(name)[0] + ".png"
+                except Exception:
+                    raise HTTPException(status_code=400, detail=f"{name} couldn't be read.")
+            received.append((name, "image", data))
+        else:
+            raise HTTPException(status_code=400, detail=f"{name}: use PNG, JPG, WEBP or PDF.")
+    ok, message = upload_links.add(link_id, received)
+    if not ok:
+        raise HTTPException(status_code=400, detail=message)
+    return {"success": True, "count": len(received)}
+
+
 CHAT_ATTACHMENT_MAX_IMAGES = 20          # screenshots + PDF pages in one chat message
 CHAT_DEFAULT_IMAGE_QUESTION = "What UI Traps do you see in this screenshot, and how would you fix them?"
 

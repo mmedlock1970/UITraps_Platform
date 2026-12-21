@@ -45,6 +45,9 @@ logger = logging.getLogger(__name__)
 #   analyze_figma          →  /analyze-figma
 #   analyze_pdf            →  /analyze-pdf
 #   analyze_video          →  /analyze-video
+#   analyze_website        →  /analyze-url (one public page by default; src/url_safety.py check)
+#   get_upload_link /
+#   analyze_uploaded       →  /upload/<id> page in app.py + src/upload_links.py (pasted screenshots)
 #   ask_about_traps        →  /api/chat (same assistant; answers only, billed like chat: 1 credit per 10 a month)
 #   (Removed: get_trap_detection_rules, render_trap_report, run_trap_analysis.)
 #
@@ -63,7 +66,9 @@ mcp = FastMCP(
         "runs on UITraps servers — no design files are stored. One credit from your UI Traps "
         "balance = an analysis of up to 10 screenshots, or of one Figma frame or PDF showing up "
         "to 10 screens; bigger analyses cost more credits. Charged only when it succeeds. "
-        "Use ask_about_traps for questions about the framework: 1 credit per 10 questions."
+        "Use ask_about_traps for questions about the framework: 1 credit per 10 questions. "
+        "A screenshot pasted into the chat can't be passed to a tool: call get_upload_link and "
+        "have the user upload it, then analyze_uploaded. For a live web page, use analyze_website."
     ),
 )
 
@@ -237,6 +242,8 @@ def analyze_screenshots(
 
     Costs 1 credit per 1–10 screenshots (11–20 = 2 credits), however many screens they show, from a subscriber's balance (API keys: 1 credit per image). An image that shows several screens (a flow diagram, a board of mockups) has every screen analyzed. Provide base64-encoded PNG or JPEG screenshots.
     Data-URI format ("data:image/png;base64,...") is also accepted.
+    Only for image files you can actually read as bytes (e.g. from disk). For a screenshot the user
+    pasted or attached in the chat, use get_upload_link instead; for a live web page, analyze_website.
 
     Args:
         images_base64: List of base64-encoded images, 1–20. Each may show one screen or several
@@ -262,30 +269,8 @@ def analyze_screenshots(
         for b64 in images_base64:
             cleaned, suffix = _image_suffix(b64)
             tmp_paths.append(_as_png_or_jpeg(_b64_to_temp(cleaned, suffix)))
-
-        from .credits import screens_for_image_path
-        screens = sum(screens_for_image_path(p) for p in tmp_paths)
-        from .credits import credits_for_image_files
-        ok, err = _precheck(count, screens, due=credits_for_image_files(count))
-        if not ok:
-            return {"error": err}
-
-        user_context = {
-            "users": users,
-            "tasks": tasks,
-            "format": format,
-            "content_type": content_type,
-        }
-        result = _get_multi_analyzer().analyze_images(tmp_paths, user_context)
-
-        return {
-            "report_markdown": result.get("markdown", ""),
-            "report_html": result.get("html", ""),
-            "statistics": result.get("statistics", {}),
-            "frame_count": result.get("frame_count", count),
-            "screens_found": _screens_found(result, screens),
-            **_commit(count, due=credits_for_image_files(count)),   # 1 credit per 1-10 screenshots
-        }
+        user_context = {"users": users, "tasks": tasks, "format": format, "content_type": content_type}
+        return _screenshots_report(tmp_paths, user_context)
 
     except Exception as e:
         logger.error("analyze_screenshots error: %s", e)
@@ -297,6 +282,26 @@ def analyze_screenshots(
                 os.unlink(p)
             except Exception:
                 pass
+
+
+def _screenshots_report(tmp_paths: list, user_context: dict) -> dict:
+    """Analyze screenshot files already on disk (PNG/JPEG); bill 1 credit per 1-10 files."""
+    count = len(tmp_paths)
+    from .credits import screens_for_image_path, credits_for_image_files
+    screens = sum(screens_for_image_path(p) for p in tmp_paths)
+    ok, err = _precheck(count, screens, due=credits_for_image_files(count))
+    if not ok:
+        return {"error": err}
+
+    result = _get_multi_analyzer().analyze_images(tmp_paths, user_context)
+    return {
+        "report_markdown": result.get("markdown", ""),
+        "report_html": result.get("html", ""),
+        "statistics": result.get("statistics", {}),
+        "frame_count": result.get("frame_count", count),
+        "screens_found": _screens_found(result, screens),
+        **_commit(count, due=credits_for_image_files(count)),   # 1 credit per 1-10 screenshots
+    }
 
 
 @_keyed_tool
@@ -399,8 +404,7 @@ def analyze_pdf(
     Returns:
         report_html, report_markdown, statistics, pages_analyzed, screens_found, credits_used, credits_remaining
     """
-    from .pdf_analyzer import PdfAnalyzer, is_pymupdf_available
-    from .report_generator import generate_site_report
+    from .pdf_analyzer import is_pymupdf_available
 
     if not is_pymupdf_available():
         return {"error": "PDF analysis unavailable — PyMuPDF not installed on server."}
@@ -409,37 +413,7 @@ def analyze_pdf(
     tmp_path = None
     try:
         tmp_path = _b64_to_temp(pdf_base64, ".pdf")
-
-        pdf_analyzer = PdfAnalyzer()
-        pdf_info = pdf_analyzer.get_pdf_info(tmp_path)
-        pages_to_analyze = min(pdf_info["page_count"], max_pages)
-
-        from .credits import screens_for_pdf_path
-        ok, err = _precheck(pages_to_analyze, screens_for_pdf_path(tmp_path, pages_to_analyze))
-        if not ok:
-            return {"error": err}
-
-        user_context = {
-            "users": users,
-            "tasks": tasks,
-            "format": f"PDF document: {file_name}",
-            "content_type": content_type,
-        }
-        result = pdf_analyzer.analyze(tmp_path, user_context, max_pages=max_pages)
-        # Pages are analyzed together (one report with its own HTML); the page-by-page site report
-        # remains only as a fallback for results without a combined report.
-        html = result.get("html") if result.get("report") is not None else generate_site_report(result, file_name)
-        actual_pages = result.get("pages_analyzed", pages_to_analyze)
-        found = _screens_found(result, screens_for_pdf_path(tmp_path, actual_pages))
-
-        return {
-            "report_html": html,
-            "report_markdown": result.get("markdown", ""),
-            "statistics": result.get("statistics", {}),
-            "pages_analyzed": actual_pages,
-            "screens_found": found,
-            **_commit(actual_pages, found),
-        }
+        return _pdf_report(tmp_path, users, tasks, file_name, content_type, max_pages)
 
     except Exception as e:
         logger.error("analyze_pdf error: %s", e)
@@ -451,6 +425,44 @@ def analyze_pdf(
                 os.unlink(tmp_path)
             except Exception:
                 pass
+
+
+def _pdf_report(tmp_path: str, users: str, tasks: str, file_name: str, content_type: str,
+                max_pages: int = 20) -> dict:
+    """Analyze a PDF already on disk; bill 1 credit per 1-10 screens found."""
+    from .pdf_analyzer import PdfAnalyzer
+    from .report_generator import generate_site_report
+    from .credits import screens_for_pdf_path
+
+    pdf_analyzer = PdfAnalyzer()
+    pdf_info = pdf_analyzer.get_pdf_info(tmp_path)
+    pages_to_analyze = min(pdf_info["page_count"], max_pages)
+
+    ok, err = _precheck(pages_to_analyze, screens_for_pdf_path(tmp_path, pages_to_analyze))
+    if not ok:
+        return {"error": err}
+
+    user_context = {
+        "users": users,
+        "tasks": tasks,
+        "format": f"PDF document: {file_name}",
+        "content_type": content_type,
+    }
+    result = pdf_analyzer.analyze(tmp_path, user_context, max_pages=max_pages)
+    # Pages are analyzed together (one report with its own HTML); the page-by-page site report
+    # remains only as a fallback for results without a combined report.
+    html = result.get("html") if result.get("report") is not None else generate_site_report(result, file_name)
+    actual_pages = result.get("pages_analyzed", pages_to_analyze)
+    found = _screens_found(result, screens_for_pdf_path(tmp_path, actual_pages))
+
+    return {
+        "report_html": html,
+        "report_markdown": result.get("markdown", ""),
+        "statistics": result.get("statistics", {}),
+        "pages_analyzed": actual_pages,
+        "screens_found": found,
+        **_commit(actual_pages, found),
+    }
 
 
 @_keyed_tool
@@ -528,6 +540,203 @@ def analyze_video(
                 os.unlink(tmp_path)
             except Exception:
                 pass
+
+
+# ── Screenshots pasted into a chat: upload links ──────────────────────────────
+# A Claude chat can show Claude a pasted image but cannot pass it to a tool, and typing an image
+# out as base64 isn't workable. So: get_upload_link gives the user a private page to drop the files
+# on; analyze_uploaded analyzes them (src/upload_links.py; the page is served by app.py).
+
+def _upload_owner() -> "str | None":
+    """Who may use an upload link: the subscriber (stable across sign-ins), else the credential."""
+    return _subscriber_id() or mcp_api_key.get() or None
+
+
+@_keyed_tool
+def get_upload_link() -> dict:
+    """
+    Get a private link where the user can upload screenshots (or one PDF) for a Trap analysis.
+
+    Use this whenever the user wants a screenshot or image analyzed that they pasted or attached
+    in this chat: you can see such images, but you cannot send them to analyze_screenshots
+    (never try to type an image out as base64). Give the user the link and ask them to drop
+    their screenshots there (up to 20, or one PDF), then come back and say when they're done.
+    Then call analyze_uploaded with the upload_id. The link works for 30 minutes. Free: only the
+    analysis is charged.
+
+    Returns:
+        upload_url (give this to the user), upload_id (pass to analyze_uploaded), expires_in_minutes
+    """
+    from . import upload_links, mcp_oauth
+    owner = _upload_owner()
+    if not owner:
+        return {"error": "No authenticated user in context."}
+    link_id = upload_links.create(owner)
+    return {
+        "upload_url": f"{mcp_oauth.PUBLIC_BASE_URL}/upload/{link_id}",
+        "upload_id": link_id,
+        "expires_in_minutes": upload_links.UPLOAD_LINK_MINUTES,
+        "next_step": ("Give the user upload_url. When they say they've uploaded, call "
+                      "analyze_uploaded with this upload_id."),
+    }
+
+
+@_keyed_tool
+def analyze_uploaded(
+    upload_id: str,
+    users: str,
+    tasks: str,
+    format: str = "UI screenshot",
+    content_type: str = "website",
+) -> dict:
+    """
+    Analyze the screenshots (or PDF) the user uploaded with a link from get_upload_link.
+
+    Billed like analyze_screenshots (1 credit per 1–10 screenshots) or analyze_pdf (1 credit per
+    1–10 screens found). The uploaded files are deleted once read.
+
+    Args:
+        upload_id: The upload_id that get_upload_link returned.
+        users: Who uses this interface — be specific.
+        tasks: What they are trying to accomplish.
+        format: What kind of UI this is (e.g. "Website page", "Mobile checkout flow").
+        content_type: website | mobile_app | desktop_app | game | other
+
+    Returns:
+        report_markdown, report_html, statistics, screens_found, credits_used, credits_remaining
+    """
+    from . import upload_links
+    owner = _upload_owner()
+    if not owner:
+        return {"error": "No authenticated user in context."}
+    files, reason = upload_links.take((upload_id or "").strip(), owner)
+    if files is None:
+        return {"error": reason}
+
+    tmp_paths = []
+    try:
+        if files[0][1] == "pdf":
+            from .pdf_analyzer import is_pymupdf_available
+            if not is_pymupdf_available():
+                return {"error": "PDF analysis unavailable on this server."}
+            name, _kind, data = files[0]
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as f:
+                f.write(data)
+                tmp_paths.append(f.name)
+            return _pdf_report(tmp_paths[0], users, tasks, name or "document.pdf",
+                               "pdf_document" if content_type == "website" else content_type)
+        for name, _kind, data in files:
+            suffix = os.path.splitext(name or "")[1].lower() or ".png"
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as f:
+                f.write(data)
+                tmp_paths.append(_as_png_or_jpeg(f.name))
+        user_context = {"users": users, "tasks": tasks, "format": format, "content_type": content_type}
+        return _screenshots_report(tmp_paths, user_context)
+    except Exception as e:
+        logger.error("analyze_uploaded error: %s", e)
+        return {"error": f"Analysis failed: {e}"}
+    finally:
+        for p in tmp_paths:
+            try:
+                os.unlink(p)
+            except Exception:
+                pass
+
+
+# ── Live web pages ────────────────────────────────────────────────────────────
+
+@_keyed_tool
+def analyze_website(
+    url: str,
+    users: str,
+    tasks: str,
+    format: str = "Website",
+    content_type: str = "website",
+    max_pages: int = 1,
+) -> dict:
+    """
+    Analyze a live, public web page for usability traps: our server opens the page and takes the
+    screenshots itself, so nothing needs to be uploaded. Use this when the user gives a web address
+    (or pasted a screenshot of a public page whose address you know).
+
+    max_pages=1 analyzes just that page; up to 10 follows links from it to related pages of the same
+    site. Costs 1 credit per 1–10 pages analyzed, from a subscriber's balance. Pages behind a
+    sign-in, or sites that block automated browsers, can't be analyzed: use get_upload_link instead.
+
+    Args:
+        url: Full address of the page, starting with https://
+        users: Who uses this site — be specific.
+        tasks: What they are trying to accomplish.
+        format: What kind of site/page this is (default "Website").
+        content_type: website | mobile_app | desktop_app | game | other
+        max_pages: Pages to analyze, 1–10 (default 1: just this page).
+
+    Returns:
+        report_html, report_markdown, statistics, pages_analyzed, screens_found, credits_used, credits_remaining
+    """
+    from .url_safety import problem_with
+    from .credits import credits_for_screens
+
+    problem = problem_with(url)
+    if problem:
+        return {"error": problem}
+    max_pages = max(1, min(10, int(max_pages or 1)))
+    ok, err = _precheck(max_pages, due=credits_for_screens(1))
+    if not ok:
+        return {"error": err}
+
+    try:
+        import concurrent.futures
+        from .web_crawler import WebCrawler
+        from .site_analyzer import SiteAnalyzer
+        from .report_generator import generate_site_report
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            def crawl():
+                crawler = WebCrawler(max_pages=max_pages, max_depth=1 if max_pages == 1 else 2,
+                                     viewport_width=1440, viewport_height=900,
+                                     verify_ctas=max_pages > 1)   # one page: don't visit its links
+                return crawler.crawl(url.strip(), tmp_dir), crawler.get_navigation_graph()
+
+            # Playwright's sync API can't run on an event-loop thread: use a worker thread.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+                crawl_result, navigation_graph = ex.submit(crawl).result()
+
+            site_pages = [
+                {"url": p["url"], "title": p.get("title", ""), "screenshot_path": p["screenshot_path"],
+                 "screenshot_base64": p.get("screenshot_base64")}
+                for p in (crawl_result.get("pages") or [])[:max_pages]
+                if p.get("screenshot_path") and os.path.exists(p["screenshot_path"])
+            ]
+            if not site_pages:
+                return {"error": (f"We couldn't open {url}. The site may block automated browsers, "
+                                  "need a sign-in, or be down. Use get_upload_link to upload "
+                                  "screenshots instead.")}
+
+            pages = len(site_pages)
+            ok, err = _precheck(pages, due=credits_for_screens(pages))
+            if not ok:
+                return {"error": err}
+
+            user_context = {"users": users, "tasks": tasks, "format": format,
+                            "content_type": content_type, "device_type": "desktop",
+                            "viewport": "1440×900"}
+            analyzer = SiteAnalyzer()
+            if navigation_graph:
+                analyzer.set_navigation_graph(navigation_graph)
+            result = analyzer.analyze_site(site_pages, user_context)
+            return {
+                "report_html": generate_site_report(result, url),
+                "report_markdown": result.get("markdown", ""),
+                "statistics": result.get("statistics", {}),
+                "site_summary": result.get("site_summary"),
+                "pages_analyzed": pages,
+                "screens_found": pages,
+                **_commit(pages, due=credits_for_screens(pages)),
+            }
+    except Exception as e:
+        logger.error("analyze_website error: %s", e)
+        return {"error": f"Website analysis failed: {e}"}
 
 
 # ── Questions about the framework (answered on our server) ────────────────────
