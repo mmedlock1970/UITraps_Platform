@@ -81,8 +81,9 @@ function assembleContext(fields: {
           physicalEnv, lighting, gripPosition, attentionalState, kbVersion, selectedTenets,
           verbosity, figmaLink, thoroughMode, mode, reportStyle, profile, inputType } = fields;
 
+  const isWebsite = linkKind(figmaLink) === 'website';
   const combinedExtra = [
-    (figmaLink.trim() && inputType !== 'flow_diagram') ? `Design file: ${figmaLink.trim()}` : '',
+    (figmaLink.trim() && inputType !== 'flow_diagram' && !isWebsite) ? `Design file: ${figmaLink.trim()}` : '',
     extraContext,
   ].filter(Boolean).join('\n');
 
@@ -131,12 +132,30 @@ function assembleContext(fields: {
     profile,
     report_style: reportStyle,
     input_type: inputType,
-    figma_url: (figmaLink.trim() && inputType === 'flow_diagram') ? figmaLink.trim() : undefined,
+    figma_url: (figmaLink.trim() && inputType === 'flow_diagram' && !isWebsite) ? figmaLink.trim() : undefined,
+    website_url: isWebsite ? websiteAddress(figmaLink) : undefined,
   };
 }
 
 function isImageFile(file: File) {
   return file.type.startsWith('image/');
+}
+
+// The link box takes a Figma frame link or the address of a live web page.
+type LinkKind = 'none' | 'figma' | 'website' | 'invalid';
+function linkKind(link: string): LinkKind {
+  const t = link.trim();
+  if (!t) return 'none';
+  if (/figma\.com/i.test(t)) return 'figma';
+  if (/\s/.test(t)) return 'invalid';
+  if (/^https?:\/\/[^\s/.]+(\.[^\s/.]+)+/i.test(t)) return 'website';
+  if (/^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?(\/\S*)?$/i.test(t)) return 'website';
+  return 'invalid';
+}
+// "example.com/pricing" → "https://example.com/pricing"
+function websiteAddress(link: string): string {
+  const t = link.trim();
+  return /^https?:\/\//i.test(t) ? t : `https://${t}`;
 }
 
 // Multi-screen (flow) analysis sends all screens in one call; the backend hard-caps this too.
@@ -162,7 +181,7 @@ const INPUT_TYPE_CHIP_LABELS = {
 const FLOW_FILENAME_RE = /flow|diagram|journey|wireflow/i;
 
 function inferFileType(files: File[], figmaLink: string): 'screenshot' | 'video' | 'flow_diagram' {
-  if (figmaLink.trim() && files.length === 0) return 'flow_diagram';
+  if (linkKind(figmaLink) === 'figma' && files.length === 0) return 'flow_diagram';
   if (files.some(f => isVideoFile(f))) return 'video';
   if (files.some(f => FLOW_FILENAME_RE.test(f.name))) return 'flow_diagram';
   return 'screenshot';
@@ -236,7 +255,7 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
   // that count is the price: its countId goes with the analysis (Steve, 2026-12-19). Otherwise the
   // older size-based estimate ("about N credits") shows.
   const [creditEstimate, setCreditEstimate] = useState<{
-    credits: number; about: boolean; screens?: number; screenshots?: number; countId?: string;
+    credits: number; about: boolean; screens?: number; screenshots?: number; pages?: number; countId?: string;
   } | null>(null);
   const [countingScreens, setCountingScreens] = useState(false);
   // A Figma link we can't open (private, wrong link, or Figma unreachable): said as soon as it's
@@ -288,6 +307,9 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
       if (apiEndpoint) count({ file: pdf }, () => getPdfEstimate({ apiEndpoint, file: pdf }));
     } else if (images.length > 0) {
       setCreditEstimate({ credits: Math.ceil(images.length / 10), about: false, screenshots: images.length });
+    } else if (linkKind(link) === 'website') {
+      // A live web page: one page, 1 credit (charged only if the page can be opened).
+      setCreditEstimate({ credits: 1, about: false, pages: 1 });
     } else if (link && /node-id=/.test(link) && apiEndpoint) {
       setCreditEstimate(null);
       const t = setTimeout(() => {
@@ -299,13 +321,16 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
     }
     return () => { cancelled = true; controller.abort(); };
   }, [files, figmaLink, apiEndpoint, token, figmaRecheck]);
-  const hasDesign = files.length > 0 || /node-id=/.test(figmaLink);
+  const link = linkKind(figmaLink);
+  const isWebsite = link === 'website' && files.length === 0;
+  const hasDesign = files.length > 0 || /node-id=/.test(figmaLink) || isWebsite;
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const creditLine = !hasDesign ? null
     : countingScreens
       ? 'Analyzing file…'
     : creditEstimate
-      ? (creditEstimate.screens != null ? `${plural(creditEstimate.screens, 'screen')} found · `
+      ? (creditEstimate.pages != null ? `${plural(creditEstimate.pages, 'web page')} · `
+          : creditEstimate.screens != null ? `${plural(creditEstimate.screens, 'screen')} found · `
           : creditEstimate.screenshots != null ? `${plural(creditEstimate.screenshots, 'screenshot')} · ` : '')
         + `This analysis will use ${creditEstimate.about ? 'about ' : ''}${plural(creditEstimate.credits, 'credit')}`
         + '.'
@@ -352,8 +377,16 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
 
   const validate = useCallback((): Record<string, string> => {
     const e: Record<string, string> = {};
-    const figmaFlowProvided = inputType === 'flow_diagram' && figmaLink.trim().length > 0;
-    if (files.length === 0 && !figmaFlowProvided) e.upload = 'Please upload a screenshot, video, or PDF';
+    const kind = linkKind(figmaLink);
+    const figmaFlowProvided = inputType === 'flow_diagram' && kind === 'figma';
+    if (files.length === 0 && !figmaFlowProvided && kind !== 'website') {
+      e.upload = kind === 'invalid'
+        ? "That link doesn't look like a Figma frame or a web page address. Paste the full address, e.g. https://www.example.com/pricing"
+        : 'Please upload a screenshot or PDF, or paste a Figma frame link or a web page address';
+    }
+    if (files.length > 0 && kind === 'website') {
+      e.upload = 'Analyze either uploaded files or a web page in one analysis, not both. Remove the files or clear the web address.';
+    }
     // One analysis looks at ONE Figma frame (never a whole file); a frame link carries node-id.
     if (figmaFlowProvided && !/node-id=/.test(figmaLink)) {
       e.upload = 'Please link to a single frame: in Figma, right-click the frame → Copy/Paste as → Copy link to selection.';
@@ -549,12 +582,12 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
                 {countingScreens && <span className={styles.creditSpinner} aria-hidden="true" />}{creditLine}
               </p>
             )}
-            <div className={styles.uploadDivider}>or include a Figma design link</div>
+            <div className={styles.uploadDivider}>or paste a Figma frame link or a live web page address</div>
             <input
               id="figmaLinkInput"
               type="text"
               className={styles.input}
-              placeholder="figma.com/file/…  or  figma.com/design/…"
+              placeholder="figma.com/design/…  or  https://www.example.com/page"
               value={figmaLink}
               onChange={e => setFigmaLink(e.target.value)}
               disabled={disabled}
@@ -570,10 +603,20 @@ export const AnalyzerForm: React.FC<AnalyzerFormProps> = ({ onSubmit, disabled =
                 {countingScreens && <span className={styles.creditSpinner} aria-hidden="true" />}{creditLine}
               </p>
             )}
+            {isWebsite && (
+              <p className={styles.fieldHint}>
+                Public pages only. If the site blocks automated visitors, needs a sign-in, or is down,
+                we’ll tell you and you won’t be charged. You can upload screenshots of the page instead.
+              </p>
+            )}
             {(files.length > 0 || figmaLink.trim()) && (
               <div className={styles.inferredTypeStrip}>
                 <span className={styles.inferredTypeLabel}>
-                  {figmaLink.trim() && files.length === 0
+                  {isWebsite
+                    ? 'Web page address detected — we’ll open the page, take a full-page screenshot and analyze it.'
+                    : link === 'invalid' && files.length === 0 && !errors.upload
+                    ? 'Paste a Figma frame link or a full web page address (https://…).'
+                    : figmaLink.trim() && files.length === 0
                     ? 'Figma link detected — will analyze as a flow diagram.'
                     : `Looks like ${INPUT_TYPE_LABELS[inputType]}.`}
                 </span>

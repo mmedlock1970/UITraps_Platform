@@ -138,6 +138,8 @@ export interface UserContext {
   input_type?: 'screenshot' | 'video' | 'flow_diagram';
   flow_mode?: 'screen' | 'flow';
   figma_url?: string;
+  // A live, public web page to analyze (the Trap Analyzer's link box).
+  website_url?: string;
 }
 
 export interface ReportStatistics {

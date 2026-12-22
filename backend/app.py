@@ -1407,7 +1407,7 @@ async def get_capabilities():
     return {
         "video_analysis": is_ffmpeg_available(),
         "figma_analysis": is_figma_available(),
-        "url_analysis": is_playwright_available(),
+        "url_analysis": bool(os.environ.get("CRAWLER_URL")) or is_playwright_available(),
         "pdf_analysis": is_pymupdf_available(),
         "max_images": EstimationConstants.MAX_IMAGES,
         "max_video_frames": EstimationConstants.MAX_VIDEO_FRAMES,
@@ -3156,6 +3156,9 @@ async def unified_ask(
     progress_id: Optional[str] = Form(None),
     # From POST /api/count-screens: charge exactly the credits shown when the design was added.
     screen_count_id: Optional[str] = Form(None),
+    # A live, public web page to analyze (the Trap Analyzer's link box): our crawler takes the
+    # screenshot, then it's analyzed like an uploaded screenshot. 1 credit.
+    website_url: Optional[str] = Form(None),
 ):
     """
     Unified endpoint: auto-routes to analysis, chat, or hybrid based on input.
@@ -3181,6 +3184,8 @@ async def unified_ask(
     if pass1_model is not None and str(pass1_model).strip().lower() not in ("", "sonnet", "opus"):
         raise HTTPException(status_code=400, detail="model not available: choose Sonnet 5 or Opus 4.8.")
 
+    if website_url and website_url.strip() and not files and not (message and message.strip()):
+        message = website_url.strip()
     intent = detect_intent(message, files, users, tasks, format, figma_url=figma_url, input_type=input_type)
 
     # Validate uploaded file types BEFORE consuming a token, so a rejected upload (e.g. video, or
@@ -3747,100 +3752,88 @@ async def unified_ask(
                 pass
 
     elif intent.mode == IntentMode.URL_ANALYSIS:
-        # --- URL / website crawl analysis ---
-        url = intent.message
-        if not url:
-            raise HTTPException(status_code=400, detail="No URL provided")
+        # --- A live web page ---
+        # The separate crawler service (src/site_capture.py) opens the page and takes the
+        # screenshot; it's then analyzed exactly like an uploaded screenshot (same report).
+        # Billed 1 credit per 1-10 pages; if the page can't be opened nothing is charged
+        # (the error below makes _refund_ask_on_failure give the credit back).
+        from src.url_safety import problem_with
+        from src.site_capture import capture_site, CaptureProblem
 
-        if not is_playwright_available():
+        url = (intent.message or "").strip()
+        if not url:
+            raise HTTPException(status_code=400, detail="No web address provided.")
+        url_problem = problem_with(url)
+        if url_problem:
+            raise HTTPException(status_code=400, detail=url_problem)
+        if not intent.has_context:
             raise HTTPException(
-                status_code=503,
-                detail="URL analysis not available. Playwright not installed. "
-                       "Install with: pip install playwright && playwright install chromium"
+                status_code=400,
+                detail="Analysis requires context. Please provide users, tasks, and format descriptions.",
             )
 
-        max_pages = 5  # reasonable default for JWT-authenticated requests
+        _task_list_parsed = []
+        if task_list:
+            try:
+                _task_list_parsed = json.loads(task_list)
+                if not isinstance(_task_list_parsed, list):
+                    _task_list_parsed = []
+            except (json.JSONDecodeError, TypeError):
+                _task_list_parsed = []
 
         try:
             with tempfile.TemporaryDirectory() as tmp_dir:
-                def run_crawl():
-                    crawler = WebCrawler(
-                        max_pages=max_pages,
-                        max_depth=2,
-                        viewport_width=1920,
-                        viewport_height=1080,
-                    )
-                    crawl_result = crawler.crawl(url, tmp_dir)
-                    return crawl_result, crawler.get_navigation_graph()
+                try:
+                    site_pages, _nav = await _in_thread(lambda: capture_site(url, 1, tmp_dir))
+                except CaptureProblem as problem:
+                    raise HTTPException(status_code=422, detail=str(problem))
+                _note_ask_screens(len(site_pages))
+                _state = _ask_billing.get()
+                if _state is not None:
+                    _state["per_file"] = True   # priced per page, like uploaded screenshots
+                paths = [p["screenshot_path"] for p in site_pages]
 
-                loop = asyncio.get_running_loop()
-                with concurrent.futures.ThreadPoolExecutor() as executor:
-                    crawl_result, navigation_graph = await loop.run_in_executor(executor, run_crawl)
-
-                pages = crawl_result.get("pages", [])
-                if not pages:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            f"No pages could be crawled from {url}. The site may be blocking "
-                            "automated access, require authentication, or be unavailable."
-                        )
-                    )
-
-                site_pages = []
-                for page in pages:
-                    if page.get("screenshot_path") and os.path.exists(page["screenshot_path"]):
-                        site_pages.append({
-                            "url": page["url"],
-                            "title": page["title"],
-                            "screenshot_path": page["screenshot_path"],
-                            "screenshot_base64": page.get("screenshot_base64"),
-                        })
-
-                if not site_pages:
-                    raise HTTPException(status_code=400, detail="No screenshots captured during crawl")
-                _note_ask_screens(len(site_pages))  # 1 screen per crawled page
-
-                user_context = {
-                    "users": users or "General users",
-                    "tasks": tasks or "General tasks",
-                    "format": format or "Website",
-                    "content_type": content_type,
-                }
-
-                site_analyzer = SiteAnalyzer()
-                if navigation_graph:
-                    site_analyzer.set_navigation_graph(navigation_graph)
-
-                def run_analysis():
-                    return site_analyzer.analyze_site(site_pages, user_context)
-
-                with concurrent.futures.ThreadPoolExecutor() as executor:
-                    result = await loop.run_in_executor(executor, run_analysis)
-
-                from src.report_generator import generate_site_report
-                html_report = generate_site_report(result, url)
-
+                _extra = "\n".join(x for x in (f"Live web page: {url}", extra_context or "") if x)
+                user_context = {"users": users, "tasks": tasks, "format": format, "content_type": content_type,
+                                "extra_context": _extra, "product_context": product_context or "",
+                                "physical_env": physical_env or "", "lighting": lighting or "",
+                                "grip_position": grip_position or "", "attentional_state": attentional_state or "",
+                                "tenet_filter": tenet_filter or "", "design_name": design_name or "",
+                                "task_list": _task_list_parsed, "input_type": "screenshot"}
                 user_id = str(user.get("id") or user.get("userId", ""))
+
+                def _run_page_analysis():
+                    return get_analyzer().analyze_design(
+                        design_file=paths[0],
+                        additional_design_files=paths[1:] or None,
+                        user_context=user_context,
+                        chat_context=chat_context,
+                        kb_version=kb_version,
+                        verbosity=verbosity,
+                        pass1_model=pass1_model,
+                        thorough_mode=(thorough_mode == 'true'),
+                        mode=mode,
+                        report_style=report_style,
+                        profile=profile,
+                        user_id=user_id,
+                    )
+                result = await _in_thread(_run_page_analysis)
+                _note_result_screens(result)
                 save_analysis_report(
-                    analysis_result={
-                        "html": html_report,
-                        "statistics": result.get("statistics"),
-                        "site_summary": result.get("site_summary"),
-                    },
+                    analysis_result=result,
                     analysis_type="url",
                     user_context=user_context,
                     metadata={"url": url, "pages_analyzed": len(site_pages)},
-                    user_id=user_id
+                    user_id=user_id,
                 )
-
+                _save_report_db(user_id, result, "url", design_name=design_name or "", file_name=url)
                 return {
                     "success": True,
                     "mode": "analysis",
-                    "report_html": html_report,
+                    "report_html": result.get("html"),
+                    "report_markdown": result.get("markdown"),
                     "statistics": result.get("statistics"),
                 }
-
         except HTTPException:
             raise
         except Exception as e:

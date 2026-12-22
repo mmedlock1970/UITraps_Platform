@@ -501,7 +501,8 @@ export const App: React.FC = () => {
 
     try {
       const inputFiles = files.length > 0 ? files : [];
-      const imageTimeout = Math.min(360000 + (files.length || 1) * 120000, 1800000);
+      // A live web page also waits for the crawler (it may be busy with another page).
+      const imageTimeout = Math.min(360000 + (files.length || 1) * 120000 + (context?.website_url ? 360000 : 0), 1800000);
       const progressId = liveFindings.begin();
 
       const result = await unifiedAsk({

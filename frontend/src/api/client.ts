@@ -526,6 +526,7 @@ export async function unifiedAsk(options: UnifiedAskOptions): Promise<UnifiedAsk
     if (context.input_type) formData.append('input_type', context.input_type);
     if (context.flow_mode) formData.append('flow_mode', context.flow_mode);
     if (context.figma_url) formData.append('figma_url', context.figma_url);
+    if (context.website_url) formData.append('website_url', context.website_url);
   }
   if (conversationHistory) formData.append('conversation_history', conversationHistory);
   if (chatContext) formData.append('chat_context', chatContext);
