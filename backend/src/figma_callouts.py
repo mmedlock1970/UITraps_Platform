@@ -43,26 +43,42 @@ _SEVERITY = {"high": "High", "critical": "High", "medium": "Medium", "moderate":
 _ARRAYS = (("critical_issues", "High"), ("moderate_issues", "Medium"), ("minor_issues", "Low"))
 _CONFIDENCE = {"high": "High", "medium": "Medium", "low": "Low"}
 
+# Figma's annotation category colours, nearest to each Tenet's colour (all eight distinct).
+TENET_ANNOTATION_COLORS = {
+    "UNDERSTANDABLE": "blue", "COMFORTABLE": "red", "RESPONSIVE": "yellow", "EFFICIENT": "pink",
+    "ACCURATE": "green", "PROTECTIVE": "violet", "HABITUATING": "teal", "BEAUTIFUL": "orange",
+    "FORGIVING": "violet", "DISCREET": "violet",
+}
+
+# Figma's AI may only add review feedback as native annotations (it said so, 2026-12-22), so the
+# findings go in as annotations: one per finding, pinned to the element, with a category per
+# Tenet in its nearest annotation colour, and the trap name first in bold.
 DISPLAY_INSTRUCTIONS = (
-    "To show these findings in Figma: if you can run Figma Plugin API code in the file, run each "
-    "script in figma_draw_scripts exactly as given, one run per script, in order (the first clears "
-    "call-outs from an earlier run; each adds its boxes to the group 'UI Traps findings'). They "
-    "draw every call-out beside the frame in the UI Traps house style (trap name in white on its "
-    "Tenet colour, the report's fonts and severity colours), with an outline on each issue and a "
-    "leader line. Don't rewrite them or draw the call-outs one by one. If a script is still too "
-    "long for one run, say so and give its length.\n"
-    "Never use Figma annotations, Dev Mode annotations, comments or sticky notes for these: they "
-    "are fixed dark boxes and can't show the Tenet colours.\n"
-    "Only if you can't run code: draw each finding in figma_callouts.findings yourself as a "
-    "regular frame with text layers, next to the frame (figma_callouts.frame.node_id), not inside "
-    "it. White box, 1px card_border, corner radius 11, 320px wide, 16px padding. At the top, the "
-    "trap name in a label: white text on the finding's tenet_color, uppercase, bold Open Sans "
-    "11.5px, radius 6, then 'Trap NN' in text_faint. Then the headline (Montserrat semibold 15px), "
-    "'Severity: X | Confidence: Y' with the severity word in its severity colour, the description, "
-    "and the recommendation (Open Sans 13px). Place it beside the issue's box from 'locations' "
-    "(pixels from the frame's top-left) on the nearer side. Use the colours and fonts in "
-    "figma_callouts.style; if a font is missing, use Inter."
+    "Add each entry in figma_callouts.findings to the Figma file as a native annotation.\n"
+    "Categories: create (or reuse) one annotation category per Tenet, labelled with the Tenet name "
+    "(finding.annotation.category) in finding.annotation.category_color. Give each annotation its "
+    "finding's category.\n"
+    "Where: pin it to the smallest layer inside the analyzed frame (figma_callouts.frame.node_id) "
+    "that covers the finding's first location (a box in pixels from the frame's top-left). If "
+    "nothing fits, or the finding has no locations, pin it to the frame.\n"
+    "Text: use finding.annotation.label_markdown exactly as given (trap name in bold, then the "
+    "headline, severity and confidence, description and recommendation).\n"
+    "Before adding, remove annotations in these Tenet categories left on this frame by an earlier "
+    "UI Traps run, so findings aren't duplicated. Don't draw shapes, text boxes, stickies or comments."
 )
+
+
+def _label(it: dict) -> str:
+    """Annotation text: trap name in bold first, then the specifics."""
+    lines = [f"**{it['trap_name']}** · Trap {int(it['trap_number']):02d}"]
+    if it.get("headline"):
+        lines.append(it["headline"])
+    lines.append(f"Severity: **{it['severity']}** · Confidence: {it['confidence']}")
+    if it.get("description"):
+        lines.append(it["description"])
+    if it.get("recommendation"):
+        lines.append(f"**Recommendation:** {it['recommendation']}")
+    return "\n\n".join(lines)
 
 
 def _num(v, lo=0.0, hi=1.0) -> Optional[float]:
@@ -157,6 +173,12 @@ def build_callouts(report: dict, frame: dict, metadata: Optional[dict] = None,
             "recommendation": str(f.get("recommendation") or "").strip(),
             "locations": _locations(f, screen_map, W, H),
         })
+        it = items[-1]
+        it["annotation"] = {
+            "category": it["tenet"] or "UI Traps",
+            "category_color": TENET_ANNOTATION_COLORS.get(tenet, "blue"),
+            "label_markdown": _label(it),
+        }
     items.sort(key=lambda i: i["trap_number"])
     return {
         "frame": {"node_id": frame.get("id", ""), "name": frame.get("name", ""),

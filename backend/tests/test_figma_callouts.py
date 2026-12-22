@@ -50,9 +50,21 @@ def test_bad_or_missing_regions_are_skipped_not_fatal():
     assert out["findings"][1]["tenet_color"] == "#4A4744"
 
 
-def test_instructions_say_how_to_draw():
+def test_instructions_use_tenet_coloured_annotations():
+    """Figma's AI may only add review feedback as native annotations (2026-12-22)."""
     t = fc.DISPLAY_INSTRUCTIONS
-    assert "tenet_color" in t and "white text" in t and "Montserrat" in t and "Open Sans" in t
+    assert "native annotation" in t and "category_color" in t and "label_markdown" in t
+
+
+def test_annotation_has_tenet_category_and_bold_trap_name():
+    report = {"moderate_issues": [_f("Distraction", "COMFORTABLE", "Medium")]}
+    a = fc.build_callouts(report, FRAME)["findings"][0]["annotation"]
+    assert a["category"] == "Comfortable" and a["category_color"] == "red"
+    assert a["label_markdown"].startswith("**DISTRACTION** · Trap 01")
+    assert "Severity: **Medium**" in a["label_markdown"] and "**Recommendation:** Try this." in a["label_markdown"]
+    assert len(set(fc.TENET_ANNOTATION_COLORS[t] for t in
+                   ("UNDERSTANDABLE", "COMFORTABLE", "RESPONSIVE", "EFFICIENT", "ACCURATE",
+                    "PROTECTIVE", "HABITUATING", "BEAUTIFUL"))) == 8
 
 
 def test_analyze_figma_returns_callouts(monkeypatch, tmp_path):
@@ -73,7 +85,7 @@ def test_analyze_figma_returns_callouts(monkeypatch, tmp_path):
     out = mcp_server.analyze_figma("https://www.figma.com/design/abc/x?node-id=12-34", "u", "t")
     assert "report_html" not in out and "report_markdown" not in out   # compact by default
     assert out["figma_callouts"]["findings"][0]["locations"] == [{"x": 500, "y": 1000, "width": 100, "height": 200}]
-    assert "call-out" in out["figma_display_instructions"]
+    assert "annotation" in out["figma_display_instructions"] and "figma_draw_scripts" not in out
 
 
 def test_full_report_on_request(monkeypatch, tmp_path):
@@ -106,8 +118,3 @@ def test_draw_scripts_embed_the_callouts_and_stay_short():
     assert '"first":true' in scripts[0] and all('"first":false' in s for s in scripts[1:])
     assert all('"id":"12:34"' in s and "#2B4C6F" in s for s in scripts)
     assert sum(s.count('"n":"') for s in scripts) == 16
-
-
-def test_instructions_rule_out_annotations():
-    t = fc.DISPLAY_INSTRUCTIONS
-    assert "figma_draw_scripts" in t and "Never use Figma annotations" in t and "white text" in t
