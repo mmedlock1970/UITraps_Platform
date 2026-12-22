@@ -486,6 +486,11 @@ app.add_middleware(
 from src.oauth_compat import OAuthClientCompat
 app.add_middleware(OAuthClientCompat)
 
+# Redirects stay on https, and /mcp is answered without a redirect (strict MCP clients
+# refuse an https -> http redirect). See src/public_scheme.py.
+from src.public_scheme import PublicSchemeMiddleware
+app.add_middleware(PublicSchemeMiddleware, public_base_url=mcp_oauth.PUBLIC_BASE_URL)
+
 # --- MCP auth middleware ---
 # Validates API keys for all /mcp/* requests before the MCP sub-app sees them.
 # The authenticated key is stored in a contextvar so tools can track usage.
