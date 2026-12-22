@@ -71,6 +71,25 @@ def test_analyze_figma_returns_callouts(monkeypatch, tmp_path):
     monkeypatch.setattr(mcp_server, "_precheck", lambda *a: (True, None))
     monkeypatch.setattr(mcp_server, "_commit", lambda *a: {"credits_used": 1})
     out = mcp_server.analyze_figma("https://www.figma.com/design/abc/x?node-id=12-34", "u", "t")
-    assert out["report_html"] == "<p>r</p>"                 # existing fields unchanged
+    assert "report_html" not in out and "report_markdown" not in out   # compact by default
     assert out["figma_callouts"]["findings"][0]["locations"] == [{"x": 500, "y": 1000, "width": 100, "height": 200}]
     assert "call-out" in out["figma_display_instructions"]
+
+
+def test_full_report_on_request(monkeypatch, tmp_path):
+    from src import mcp_server, figma_analyzer as fa, analyzer as an
+    from PIL import Image
+    png = tmp_path / "f.png"; Image.new("RGB", (100, 200), "white").save(png)
+    monkeypatch.setenv("FIGMA_TOKEN", "t")
+    monkeypatch.setattr(fa.FigmaAnalyzer, "__init__", lambda self: None)
+    monkeypatch.setattr(fa.FigmaAnalyzer, "analyze_figma_file", lambda self, url, d=None, **k: {
+        "frames": [{**FRAME, "image_path": str(png)}], "file_info": {"name": "Shop"}})
+    monkeypatch.setattr(an.UITrapsAnalyzer, "__init__", lambda self: None)
+    monkeypatch.setattr(an.UITrapsAnalyzer, "analyze_flow_diagram",
+                        lambda self, frames, user_context: {"report": {}, "metadata": {}, "html": "<p>r</p>", "markdown": "m"})
+    monkeypatch.setattr(mcp_server, "_precheck", lambda *a: (True, None))
+    monkeypatch.setattr(mcp_server, "_commit", lambda *a: {"credits_used": 1})
+    out = mcp_server.analyze_figma("https://www.figma.com/design/abc/x?node-id=12-34", "u", "t",
+                                   include_full_report=True)
+    assert out["report_html"] == "<p>r</p>" and out["report_markdown"] == "m"
+    assert list(out)[-1] == "report_html"

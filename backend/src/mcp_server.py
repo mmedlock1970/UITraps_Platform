@@ -418,6 +418,7 @@ def analyze_figma(
     format: str = "Figma design",
     content_type: str = "website",
     max_frames: int = 10,
+    include_full_report: bool = False,
 ) -> dict:
     """
     Analyze one Figma frame for UI usability traps.
@@ -434,9 +435,12 @@ def analyze_figma(
         format: Format description (default "Figma design").
         content_type: website | mobile_app | desktop_app | game | other
         max_frames: No longer used (one frame is analyzed); accepted for older clients.
+        include_full_report: Also return the full report (report_html with images, and
+            report_markdown). Off by default: the call-outs carry every finding, compactly.
 
     Returns:
-        report_html, report_markdown, statistics, site_summary, pages_analyzed, screens_found, file_name, credits_used, credits_remaining,
+        statistics, site_summary, pages_analyzed, screens_found, file_name, credits_used, credits_remaining,
+        report_html and report_markdown (only with include_full_report=true),
         figma_callouts (each finding with its trap, Tenet colour, severity and where it is on the frame) and
         figma_display_instructions (how to show the findings on the Figma canvas). When you place the findings
         in the Figma file, follow figma_display_instructions.
@@ -476,9 +480,12 @@ def analyze_figma(
             except Exception as e:
                 logger.warning("figma call-outs skipped: %s", e)
                 callouts, display = None, ""
+            # Compact by default (Steve, 2026-12-22): in Figma only the call-outs are needed, and the
+            # full report (images inside, 100s of KB) overflowed what Figma's agent reads.
+            full = {"report_html": result.get("html", ""),
+                    "report_markdown": result.get("markdown", "")} if include_full_report or not callouts else {}
             return {
-                "report_html": result.get("html", ""),
-                "report_markdown": result.get("markdown", ""),
+                **full,
                 "statistics": result.get("statistics", {}),
                 "site_summary": {"summary_headline": report.get("summary_headline", ""),
                                  "summary_narrative": report.get("summary_narrative", "")},
