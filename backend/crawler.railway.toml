@@ -1,0 +1,10 @@
+# Railway settings for the separate crawler service (point that service's "Config file path" here).
+# The main tool keeps using railway.toml.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.crawler"
+
+[deploy]
+healthcheckPath = "/health"
+healthcheckTimeout = 60
+restartPolicyType = "on_failure"

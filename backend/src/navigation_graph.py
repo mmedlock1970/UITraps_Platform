@@ -222,6 +222,29 @@ class NavigationGraph:
             "verified_flows": self.verified_flows
         }
 
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "NavigationGraph":
+        """Rebuild a graph from to_dict() output (the separate crawler service sends it this way)."""
+        graph = cls(homepage_url=(data or {}).get("homepage_url"),
+                    verified_flows=list((data or {}).get("verified_flows") or []))
+        for url, p in ((data or {}).get("pages") or {}).items():
+            node = PageNode(
+                url=p.get("url", url), title=p.get("title", ""), role=p.get("role", ""),
+                outgoing_links=[
+                    NavigationElement(
+                        element_type=l.get("element_type", "link"), text=l.get("text", ""),
+                        href=l.get("href"), aria_label=l.get("aria_label"),
+                        is_primary_cta=bool(l.get("is_primary_cta")),
+                        verified_destination=l.get("verified_destination"))
+                    for l in (p.get("outgoing_links") or [])
+                ],
+                incoming_from=set(p.get("incoming_from") or []),
+                is_entry_point=bool(p.get("is_entry_point")),
+                depth_from_home=p.get("depth_from_home", -1),
+            )
+            graph.pages[url] = node
+        return graph
+
     def get_summary(self) -> Dict[str, Any]:
         """Get a summary of the navigation structure."""
         total_pages = len(self.pages)

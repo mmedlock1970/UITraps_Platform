@@ -1,0 +1,17 @@
+# UI Traps crawler service: its own Railway service, separate from the main tool.
+# Microsoft's Playwright image already contains the Chromium browser and everything it needs.
+# Its version must match the playwright package below.
+FROM mcr.microsoft.com/playwright/python:v1.58.0-noble
+
+WORKDIR /app
+# Newer Ubuntu refuses system-wide pip installs unless told this container is ours to change.
+ENV PIP_BREAK_SYSTEM_PACKAGES=1 PYTHONUNBUFFERED=1
+RUN pip install --no-cache-dir playwright==1.58.0 fastapi==0.128.0 "uvicorn[standard]==0.40.0" pydantic==2.12.5
+
+# Only the crawler's own files: no analyzer, knowledge base, keys or database code.
+COPY crawler_app.py ./
+COPY src/web_crawler.py src/navigation_graph.py src/interaction_explorer.py src/url_safety.py ./
+
+# The browser runs as a normal (non-root) user; the image provides "pwuser".
+USER pwuser
+CMD ["sh", "-c", "uvicorn crawler_app:app --host 0.0.0.0 --port ${PORT:-8100}"]

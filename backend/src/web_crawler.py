@@ -72,7 +72,10 @@ class WebCrawler:
         enable_navigation_graph: bool = True,
         verify_ctas: bool = True,
         max_ctas_to_verify: int = 5,
-        progress_callback: Optional[Callable[[str, int, int], None]] = None
+        progress_callback: Optional[Callable[[str, int, int], None]] = None,
+        request_guard: bool = False,
+        quick_load: bool = False,
+        plain_identity: bool = False,
     ):
         """
         Initialize web crawler.
@@ -105,6 +108,12 @@ class WebCrawler:
             verify_ctas: Click CTAs to verify destinations (default: True)
             max_ctas_to_verify: Max CTAs to verify per page (default: 5)
             progress_callback: Optional callback(message, current, total) for progress updates
+            request_guard: Refuse every browser request to a non-public address (redirects,
+                images, scripts included). The separate crawler service turns this on.
+            quick_load: Wait for the page's load event plus up to 5 s of quiet, instead of
+                total network quiet (which busy sites never reach: ~100 s a page).
+            plain_identity: Let the browser say what it really is: no borrowed Chrome user agent,
+                added headers or masking script. Some sites' protection refuses the mismatch.
         """
         self.max_pages = max_pages
         self.max_depth = max_depth
@@ -120,6 +129,9 @@ class WebCrawler:
         self.verify_ctas = verify_ctas
         self.max_ctas_to_verify = max_ctas_to_verify
         self.progress_callback = progress_callback
+        self.request_guard = request_guard
+        self.quick_load = quick_load
+        self.plain_identity = plain_identity
 
         self.visited_urls: Set[str] = set()
         self.crawled_pages: List[Dict] = []
@@ -144,6 +156,57 @@ class WebCrawler:
         if enable_navigation_graph and not NAVIGATION_GRAPH_AVAILABLE:
             print("Warning: Navigation graph not available. Disabling navigation analysis.")
             self.enable_navigation_graph = False
+
+    # ── Request guard (separate crawler service) ─────────────────────────────
+    def _guarded_options(self, options: Dict) -> Dict:
+        """Context options; with the guard on, service workers are blocked too (they could fetch
+        addresses without passing through our request check)."""
+        if self.plain_identity:
+            options = {k: v for k, v in options.items() if k not in ('user_agent', 'extra_http_headers')}
+        if not self.request_guard:
+            return options
+        return {**options, 'service_workers': 'block'}
+
+    def _init_script_sync(self, context, script: str) -> None:
+        if not self.plain_identity:
+            context.add_init_script(script)
+
+    async def _init_script_async(self, context, script: str) -> None:
+        if not self.plain_identity:
+            await context.add_init_script(script)
+
+    def _guard_sync(self, context) -> None:
+        if not self.request_guard:
+            return
+        try:
+            from .url_safety import request_allowed
+        except ImportError:
+            from url_safety import request_allowed
+
+        def _check(route, request):
+            if request_allowed(request.url):
+                route.continue_()
+            else:
+                print(f"    >> Blocked request to a non-public address")
+                route.abort("blockedbyclient")
+
+        context.route("**/*", _check)
+
+    async def _guard_async(self, context) -> None:
+        if not self.request_guard:
+            return
+        try:
+            from .url_safety import request_allowed
+        except ImportError:
+            from url_safety import request_allowed
+
+        async def _check(route, request):
+            if request_allowed(request.url):
+                await route.continue_()
+            else:
+                await route.abort("blockedbyclient")
+
+        await context.route("**/*", _check)
 
     def _parse_cookies(self, cookies: Any) -> Optional[List[Dict]]:
         """
@@ -354,10 +417,11 @@ class WebCrawler:
                 if self.storage_state and os.path.exists(self.storage_state):
                     context_options['storage_state'] = self.storage_state
 
-                context = await browser.new_context(**context_options)
+                context = await browser.new_context(**self._guarded_options(context_options))
+                await self._guard_async(context)
 
                 # Add stealth script
-                await context.add_init_script("""
+                await self._init_script_async(context, """
                     Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
                     window.chrome = { runtime: {} };
                     Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
@@ -373,7 +437,14 @@ class WebCrawler:
                 page = await context.new_page()
 
                 try:
-                    await page.goto(page_info['url'], wait_until='networkidle', timeout=30000)
+                    if self.quick_load:
+                        await page.goto(page_info['url'], wait_until='load', timeout=30000)
+                        try:
+                            await page.wait_for_load_state('networkidle', timeout=5000)
+                        except Exception:
+                            pass
+                    else:
+                        await page.goto(page_info['url'], wait_until='networkidle', timeout=30000)
                     await self._nav_builder.extract_navigation(
                         page_info=page_info,
                         playwright_page=page,
@@ -447,10 +518,11 @@ class WebCrawler:
                 if self.storage_state and os.path.exists(self.storage_state):
                     context_options['storage_state'] = self.storage_state
 
-                context = await browser.new_context(**context_options)
+                context = await browser.new_context(**self._guarded_options(context_options))
+                await self._guard_async(context)
 
                 # Add stealth script
-                await context.add_init_script("""
+                await self._init_script_async(context, """
                     Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
                     window.chrome = { runtime: {} };
                     Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
@@ -555,10 +627,11 @@ class WebCrawler:
                 if self.storage_state and os.path.exists(self.storage_state):
                     context_options['storage_state'] = self.storage_state
 
-                context = await browser.new_context(**context_options)
+                context = await browser.new_context(**self._guarded_options(context_options))
+                await self._guard_async(context)
 
                 # Add stealth script
-                await context.add_init_script("""
+                await self._init_script_async(context, """
                     Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
                     window.chrome = { runtime: {} };
                     Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
@@ -663,7 +736,22 @@ class WebCrawler:
 
             # Navigate to page with fallback wait strategies for bot-protected sites
             response = None
-            max_retries = 2
+            max_retries = 0 if self.quick_load else 2
+            if self.quick_load:
+                # Page's load event, then up to 5 s for late content; busy sites never go fully quiet.
+                try:
+                    response = page.goto(url, wait_until='load', timeout=30000)
+                except Exception as e:
+                    print(f"    Warning: load event not reached ({str(e)[:100]}), using what's there...")
+                    try:
+                        response = page.goto(url, wait_until='domcontentloaded', timeout=30000)
+                    except Exception as e2:
+                        print(f"    Error: Failed to load page: {e2}")
+                        return None
+                try:
+                    page.wait_for_load_state('networkidle', timeout=5000)
+                except Exception:
+                    pass
             for attempt in range(max_retries):
                 try:
                     # Try networkidle first (best for most sites)
@@ -745,6 +833,21 @@ class WebCrawler:
             # Extract links for further crawling
             links = self.extract_links(page)
 
+            # Opening words of the page, so a robot check that keeps a normal title can be spotted.
+            visible_text = ''
+            if self.quick_load:
+                # Robot checks often sit in a frame of their own (Target's "Press & hold"), so the
+                # opening words of each frame are included too.
+                parts = []
+                for n, frame in enumerate(page.frames[:25]):
+                    try:
+                        parts.append(frame.evaluate(
+                            "(n) => ((document.body && document.body.innerText) || '').slice(0, n)",
+                            3000 if n == 0 else 600) or '')
+                    except Exception:
+                        pass
+                visible_text = '\n'.join(t for t in parts if t.strip())[:4000]
+
             print(f"    >> Captured: {title}")
             print(f"    Found {len(links)} links")
 
@@ -762,7 +865,8 @@ class WebCrawler:
                 'page_number': page_number,
                 'interactions': [],
                 'http_status': response.status if response else None,  # Track HTTP status
-                'had_errors': response.status >= 400 if response else False  # Flag error pages
+                'had_errors': response.status >= 400 if response else False,  # Flag error pages
+                'visible_text': visible_text,
             }
 
             # Close sync page before async operations
@@ -975,10 +1079,11 @@ class WebCrawler:
                 context_options['storage_state'] = self.storage_state
 
             # Create browser context with options
-            context = browser.new_context(**context_options)
+            context = browser.new_context(**self._guarded_options(context_options))
+            self._guard_sync(context)
 
             # Add stealth script to hide automation markers
-            context.add_init_script("""
+            self._init_script_sync(context, """
                 // Override navigator.webdriver
                 Object.defineProperty(navigator, 'webdriver', {
                     get: () => undefined

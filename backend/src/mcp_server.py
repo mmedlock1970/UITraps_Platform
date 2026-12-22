@@ -661,7 +661,9 @@ def analyze_website(
 
     max_pages=1 analyzes just that page; up to 10 follows links from it to related pages of the same
     site. Costs 1 credit per 1–10 pages analyzed, from a subscriber's balance. Pages behind a
-    sign-in, or sites that block automated browsers, can't be analyzed: use get_upload_link instead.
+    sign-in, or sites that block automated browsers, can't be analyzed (nothing is charged): then
+    use get_upload_link so the user can upload screenshots instead. A page can take up to a minute
+    to open; only one website is opened at a time, so the tool may say it's busy.
 
     Args:
         url: Full address of the page, starting with https://
@@ -686,32 +688,15 @@ def analyze_website(
         return {"error": err}
 
     try:
-        import concurrent.futures
-        from .web_crawler import WebCrawler
+        from .site_capture import capture_site, CaptureProblem
         from .site_analyzer import SiteAnalyzer
         from .report_generator import generate_site_report
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            def crawl():
-                crawler = WebCrawler(max_pages=max_pages, max_depth=1 if max_pages == 1 else 2,
-                                     viewport_width=1440, viewport_height=900,
-                                     verify_ctas=max_pages > 1)   # one page: don't visit its links
-                return crawler.crawl(url.strip(), tmp_dir), crawler.get_navigation_graph()
-
-            # Playwright's sync API can't run on an event-loop thread: use a worker thread.
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
-                crawl_result, navigation_graph = ex.submit(crawl).result()
-
-            site_pages = [
-                {"url": p["url"], "title": p.get("title", ""), "screenshot_path": p["screenshot_path"],
-                 "screenshot_base64": p.get("screenshot_base64")}
-                for p in (crawl_result.get("pages") or [])[:max_pages]
-                if p.get("screenshot_path") and os.path.exists(p["screenshot_path"])
-            ]
-            if not site_pages:
-                return {"error": (f"We couldn't open {url}. The site may block automated browsers, "
-                                  "need a sign-in, or be down. Use get_upload_link to upload "
-                                  "screenshots instead.")}
+            try:
+                site_pages, navigation_graph = capture_site(url, max_pages, tmp_dir)
+            except CaptureProblem as problem:
+                return {"error": str(problem)}
 
             pages = len(site_pages)
             ok, err = _precheck(pages, due=credits_for_screens(pages))

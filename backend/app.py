@@ -2003,6 +2003,12 @@ async def analyze_url(
                    "Install with: pip install playwright && playwright install chromium"
         )
 
+    # Only public web pages: never addresses inside our own network (database, Railway services).
+    from src.url_safety import problem_with
+    url_problem = problem_with(url)
+    if url_problem:
+        raise HTTPException(status_code=400, detail=url_problem)
+
     with Session(engine) as session:
         # Verify API key
         if not verify_api_key(api_key, session):
