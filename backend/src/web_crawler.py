@@ -208,6 +208,33 @@ class WebCrawler:
 
         await context.route("**/*", _check)
 
+    def _reveal_scrolled_content(self, page) -> None:
+        """Scroll down the page and back up before the full-page screenshot, so content that only
+        appears on scroll (lazy-loaded images, sections that fade in) is in it. Capped at 30 steps
+        (~20,000 px) so endless-scrolling pages can't keep it going."""
+        try:
+            page.evaluate("""async () => {
+                const wait = ms => new Promise(r => setTimeout(r, ms));
+                const step = Math.max(300, Math.floor(window.innerHeight * 0.8));
+                let y = 0;
+                for (let i = 0; i < 30; i++) {
+                    const h = Math.max(document.documentElement.scrollHeight,
+                                       document.body ? document.body.scrollHeight : 0);
+                    if (y >= h) break;
+                    y += step;
+                    window.scrollTo(0, y);
+                    await wait(250);
+                }
+                window.scrollTo(0, 0);
+                await wait(600);
+            }""")
+            try:
+                page.wait_for_load_state('networkidle', timeout=3000)
+            except Exception:
+                pass
+        except Exception as e:
+            print(f"    Note: could not scroll the page first ({str(e)[:80]})")
+
     def _parse_cookies(self, cookies: Any) -> Optional[List[Dict]]:
         """
         Parse cookies from various formats into Playwright format with security validation.
@@ -788,6 +815,8 @@ class WebCrawler:
 
             # Wait for any dynamic content
             time.sleep(self.wait_time)
+            if self.quick_load:
+                self._reveal_scrolled_content(page)
 
             # Get page metadata
             title = page.title()
