@@ -449,6 +449,8 @@ export interface ReportViewerProps {
   isDark?: boolean;
   // Called after the inner report iframe finishes loading and has been resized
   onContentLoaded?: () => void;
+  // Let the report fill the page's width instead of its own ~920px column (Analyzer page)
+  fillWidth?: boolean;
 }
 
 // Analyzer State

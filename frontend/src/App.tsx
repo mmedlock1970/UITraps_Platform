@@ -846,7 +846,7 @@ export const App: React.FC = () => {
         )}
         {/* Analyzer page: no tabs or line. "History" opens past analyses; from there,
             "Back to Analyzer" returns to the form (its fields are kept). */}
-        {analyzerPage && (
+        {analyzerPage && view !== 'report' && (
           <div className={`${styles.chatTopBar} ${styles.analyzerTopBar}`}>
             {view === 'history' && (
               <button type="button" className={styles.chatTopBtn} onClick={() => setView('form')}>
@@ -892,7 +892,7 @@ export const App: React.FC = () => {
         {!isFormAnalyzing && (
           <>
             {view === 'report' && (
-              <div className={styles.reportActions}>
+              <div className={`${styles.reportActions} ${analyzerPage ? styles.reportActionsWide : ''}`}>
                 {reportFromHistory ? (
                   <button className={styles.reportBtn} onClick={() => setView('history')}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -914,6 +914,12 @@ export const App: React.FC = () => {
                 >
                   Chat about results
                 </button>
+                {/* Analyzer page: "Recent Analyses" joins this row on a report (Steve, 2026-12-21). */}
+                {analyzerPage && (
+                  <button type="button" className={styles.reportBtn} onClick={() => setView('history')}>
+                    Recent Analyses
+                  </button>
+                )}
               </div>
             )}
           </>
@@ -1054,6 +1060,7 @@ export const App: React.FC = () => {
                 showUsageInfo={false}
                 isDark={theme === 'dark'}
                 onContentLoaded={handleReportContentLoaded}
+                fillWidth={analyzerPage}
               />
             </div>
             <div style={{ display: chatOpen ? undefined : 'none' }}>

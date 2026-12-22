@@ -401,6 +401,17 @@
   box-sizing: border-box;
 }
 
+/* Analyzer report: the button row spans the full width, like the report and the form.
+   "Back to all" at the left; "Chat about results" and "Recent Analyses" at the right. */
+.reportActionsWide {
+  max-width: none;
+  flex-wrap: wrap;   /* phones: the buttons wrap instead of running off the edge */
+  gap: 12px;
+}
+.reportActionsWide > :first-child {
+  margin-right: auto;
+}
+
 /* Analyzer: line the History button up with the form's right edge. */
 .analyzerTopBar {
   margin: 0 24px;

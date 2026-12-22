@@ -194,6 +194,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
   showUsageInfo = false,
   isDark = false,
   onContentLoaded,
+  fillWidth = false,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -229,6 +230,13 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
       try {
         const doc = iframe.contentDocument;
         if (doc && doc.body) {
+          // Analyzer page: the report spans the same width as the Analyzer form (Steve, 2026-12-21).
+          if (fillWidth && !doc.getElementById('__fill-width__')) {
+            const style = doc.createElement('style');
+            style.id = '__fill-width__';
+            style.textContent = '.wrap{max-width:none !important}';
+            doc.head.appendChild(style);
+          }
           iframe.style.height = doc.body.scrollHeight + 40 + 'px';
           applyDarkMode(doc, isDark);
           onContentLoaded?.();
@@ -243,7 +251,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
       onLoad();
     }
     return () => iframe.removeEventListener('load', onLoad);
-  }, [html, isDark, applyDarkMode, onContentLoaded]);
+  }, [html, isDark, applyDarkMode, onContentLoaded, fillWidth]);
 
   // Toggle dark mode without reloading the iframe
   useEffect(() => {
