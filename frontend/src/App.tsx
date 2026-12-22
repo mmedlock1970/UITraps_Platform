@@ -521,7 +521,8 @@ export const App: React.FC = () => {
       if (result.report_html) {
         handleAnalysisComplete(
           result,
-          files.map(f => f.name),
+          // A live web page has no files: show its address in History.
+          files.length ? files.map(f => f.name) : (context?.website_url ? [context.website_url] : []),
           files,
           context,
           formSnapshot

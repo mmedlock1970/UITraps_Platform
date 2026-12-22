@@ -107,7 +107,7 @@ async def health():
 @app.post("/crawl")
 async def crawl(req: CrawlRequest, x_crawler_key: Optional[str] = Header(None)):
     _check_key(x_crawler_key)
-    problem = url_safety.problem_with(req.url)
+    problem = await asyncio.get_running_loop().run_in_executor(None, url_safety.problem_with, req.url)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
 

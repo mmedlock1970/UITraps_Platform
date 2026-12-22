@@ -19,8 +19,8 @@ from typing import List, Optional, Tuple
 _BLOCK_TITLES = re.compile(
     r"just a moment|attention required|access denied|access to this page has been denied|"
     r"are you a robot|are you human|verify you are human|human verification|"
-    r"pardon our interruption|request blocked|request rejected|403 forbidden|captcha|"
-    r"security check|checking your browser|bot protection|ddos protection|"
+    r"pardon our interruption|request blocked|request rejected|403 forbidden|"
+    r"checking your browser|bot protection|ddos protection|"
     r"site can.t be reached|page not found|404 not found",
     re.IGNORECASE,
 )
@@ -44,6 +44,51 @@ BUSY_MESSAGE = ("Another website analysis is running right now. Nothing was char
                 "Please try again in a few minutes.")
 UNAVAILABLE_MESSAGE = ("Website analysis isn't available right now. Nothing was charged. "
                        "Upload screenshots of the page instead.")
+
+
+# A full-page screenshot of a long site can be 15,000 px tall; the analyzer shrinks each image to
+# 1,568 px on its longest side, which would leave a 150 px-wide sliver. So long pages are cut into
+# readable sections, top to bottom (a little overlap so nothing is lost at a cut).
+SECTION_HEIGHT = 1800
+SECTION_OVERLAP = 80
+MAX_SECTIONS = 6
+
+
+def cut_into_sections(path: str, max_sections: int = MAX_SECTIONS) -> Tuple[List[str], bool]:
+    """Section images for one page screenshot, and whether the bottom of the page was left out."""
+    from PIL import Image
+
+    with Image.open(path) as img:
+        img.load()
+        w, h = img.size
+        if h <= SECTION_HEIGHT * 1.15:
+            return [path], False
+        step = SECTION_HEIGHT - SECTION_OVERLAP
+        paths, top = [], 0
+        stem = os.path.splitext(path)[0]
+        while top < h and len(paths) < max(1, max_sections):
+            bottom = min(h, top + SECTION_HEIGHT)
+            out = f"{stem}_part{len(paths) + 1}.png"
+            img.crop((0, top, w, bottom)).save(out)
+            paths.append(out)
+            if bottom >= h:
+                break
+            top += step
+        return paths, bottom < h
+
+
+def sections_note(site_pages: List[dict]) -> str:
+    """Context for the analyzer: which images are parts of one long page."""
+    notes = []
+    for p in site_pages:
+        n = len(p.get("section_paths") or [])
+        if n > 1:
+            note = (f"The {n} images of {p['url']} are consecutive sections of ONE long web page, "
+                    "top to bottom (slight overlap at each cut); treat them as one screen, not a flow.")
+            if p.get("cut_short"):
+                note += " Only the top part of the page was captured."
+            notes.append(note)
+    return "\n".join(notes)
 
 
 class CaptureProblem(Exception):
@@ -126,12 +171,13 @@ def _local(url: str, max_pages: int, viewport: Tuple[int, int], tmp_dir: str) ->
 
 
 def capture_site(url: str, max_pages: int, tmp_dir: str,
-                 viewport: Tuple[int, int] = (1440, 900)):
+                 viewport: Tuple[int, int] = (1440, 900), max_images: int = 20):
     """Screenshots of the page(s), ready for SiteAnalyzer.
 
-    Returns (site_pages, navigation_graph). site_pages items have url, title, screenshot_path and
-    screenshot_base64; screenshots are written into tmp_dir. Raises CaptureProblem (nothing
-    charged) if no usable page was captured.
+    Returns (site_pages, navigation_graph). site_pages items have url, title, screenshot_path,
+    screenshot_base64, section_paths (the page cut into readable sections; one path for a short
+    page) and cut_short; files are written into tmp_dir. All pages together use at most max_images
+    section images. Raises CaptureProblem (nothing charged) if no usable page was captured.
     """
     from .navigation_graph import NavigationGraph
 
@@ -151,6 +197,14 @@ def capture_site(url: str, max_pages: int, tmp_dir: str,
                            "screenshot_base64": p["screenshot_base64"]})
     if not site_pages:
         raise CaptureProblem(BLOCKED_MESSAGE.format(url=url))
+    site_pages = site_pages[:max_pages]
+    per_page = max(1, min(MAX_SECTIONS, max_images // len(site_pages)))
+    for p in site_pages:
+        try:
+            p["section_paths"], p["cut_short"] = cut_into_sections(p["screenshot_path"], per_page)
+        except Exception as e:   # unreadable image: analyze it whole rather than fail
+            print(f"[site-capture] could not cut page into sections: {type(e).__name__}")
+            p["section_paths"], p["cut_short"] = [p["screenshot_path"]], False
 
     graph: Optional[NavigationGraph] = None
     if data.get("navigation_graph"):
@@ -158,4 +212,4 @@ def capture_site(url: str, max_pages: int, tmp_dir: str,
             graph = NavigationGraph.from_dict(data["navigation_graph"])
         except Exception:
             graph = None
-    return site_pages[:max_pages], graph
+    return site_pages, graph

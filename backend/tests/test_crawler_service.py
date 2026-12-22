@@ -279,14 +279,14 @@ def test_website_tool_uses_the_current_analyzer_report(monkeypatch, public_dns, 
         [{"url": "https://example.com/", "title": "Home", "screenshot_path": str(shot)}], None))
     seen = {}
 
-    def fake_report(paths, ctx):
-        seen.update(paths=paths, ctx=ctx)
+    def fake_report(paths, ctx, bill_as=None):
+        seen.update(paths=paths, ctx=ctx, bill_as=bill_as)
         return {"report_html": "<html>current report</html>", "credits_used": 1}
 
     monkeypatch.setattr(mcp_server, "_screenshots_report", fake_report)
     fn = getattr(mcp_server.analyze_website, "fn", mcp_server.analyze_website)
     out = fn(url="https://example.com", users="shoppers", tasks="buy")
-    assert seen["paths"] == [str(shot)]
+    assert seen["paths"] == [str(shot)] and seen["bill_as"] == 1
     assert seen["ctx"]["users"] == "shoppers"
     assert out["report_html"] == "<html>current report</html>"
     assert out["pages_analyzed"] == 1 and out["pages"][0]["url"] == "https://example.com/"

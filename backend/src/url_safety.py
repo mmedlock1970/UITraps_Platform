@@ -27,8 +27,12 @@ def problem_with(url: str) -> Optional[str]:
     if host == "localhost" or host.endswith(_BLOCKED_SUFFIXES):
         return "Only public web pages can be analyzed."
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
-    except socket.gaierror:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return "That web address has an invalid port number. Check the address."
+    try:
+        infos = socket.getaddrinfo(host, port)
+    except (socket.gaierror, UnicodeError, ValueError):
         return f"We couldn't find {host}. Check the address."
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
@@ -49,7 +53,7 @@ def host_is_public(host: str) -> bool:
         return False
     try:
         infos = socket.getaddrinfo(host, None)
-    except (socket.gaierror, UnicodeError):
+    except (socket.gaierror, UnicodeError, ValueError):
         return False
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])

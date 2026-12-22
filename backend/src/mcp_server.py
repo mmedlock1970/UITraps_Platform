@@ -284,9 +284,10 @@ def analyze_screenshots(
                 pass
 
 
-def _screenshots_report(tmp_paths: list, user_context: dict) -> dict:
-    """Analyze screenshot files already on disk (PNG/JPEG); bill 1 credit per 1-10 files."""
-    count = len(tmp_paths)
+def _screenshots_report(tmp_paths: list, user_context: dict, bill_as: "int | None" = None) -> dict:
+    """Analyze screenshot files already on disk (PNG/JPEG); bill 1 credit per 1-10 files.
+    bill_as: bill as this many files instead (a long web page cut into sections is one page)."""
+    count = bill_as if bill_as else len(tmp_paths)
     from .credits import screens_for_image_path, credits_for_image_files
     screens = sum(screens_for_image_path(p) for p in tmp_paths)
     ok, err = _precheck(count, screens, due=credits_for_image_files(count))
@@ -688,7 +689,7 @@ def analyze_website(
         return {"error": err}
 
     try:
-        from .site_capture import capture_site, CaptureProblem
+        from .site_capture import capture_site, CaptureProblem, sections_note
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             try:
@@ -700,8 +701,10 @@ def analyze_website(
             # Trap cards, cropped screen images), billed the same: 1 credit per 1–10 pages.
             user_context = {"users": users, "tasks": tasks, "format": format,
                             "content_type": content_type, "device_type": "desktop",
-                            "viewport": "1440×900"}
-            out = _screenshots_report([p["screenshot_path"] for p in site_pages], user_context)
+                            "viewport": "1440×900", "extra_context": sections_note(site_pages)}
+            # Long pages come as readable sections (src/site_capture.py); billed per page.
+            paths = [s for p in site_pages for s in (p.get("section_paths") or [p["screenshot_path"]])]
+            out = _screenshots_report(paths, user_context, bill_as=len(site_pages))
             if "error" not in out:
                 out["pages_analyzed"] = len(site_pages)
                 out["pages"] = [{"url": p["url"], "title": p.get("title", "")} for p in site_pages]

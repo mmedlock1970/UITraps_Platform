@@ -146,10 +146,12 @@ type LinkKind = 'none' | 'figma' | 'website' | 'invalid';
 function linkKind(link: string): LinkKind {
   const t = link.trim();
   if (!t) return 'none';
-  if (/figma\.com/i.test(t)) return 'figma';
+  // Figma by its own address (not a page that merely mentions figma.com in a search or path).
+  if (/^(https?:\/\/)?([\w-]+\.)*figma\.com\/(file|design|proto|board|make|slides)\//i.test(t)) return 'figma';
   if (/\s/.test(t)) return 'invalid';
-  if (/^https?:\/\/[^\s/.]+(\.[^\s/.]+)+/i.test(t)) return 'website';
-  if (/^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?(\/\S*)?$/i.test(t)) return 'website';
+  if (/^https?:\/\/[^\s/?#.]+(\.[^\s/?#.]+)+/i.test(t)) return 'website';
+  // Without https://: a domain name (letters of any language), optional port, then path/query.
+  if (/^[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)*\.\p{L}{2,}(:\d+)?([/?#]\S*)?$/iu.test(t)) return 'website';
   return 'invalid';
 }
 // "example.com/pricing" → "https://example.com/pricing"

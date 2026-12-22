@@ -18,6 +18,9 @@ import app as app_module
 from src import site_capture, url_safety
 from src.auth.dependencies import get_current_user
 
+import socket as _socket
+_REAL_GETADDRINFO = _socket.getaddrinfo   # before any test fakes it
+
 FORM = {"users": "Shoppers in Seattle", "tasks": "Find a used couch", "format": "Desktop web browser",
         "design_name": "Craigslist home"}
 
@@ -105,3 +108,89 @@ def test_charged_once_per_page_not_per_screen_found(monkeypatch):
 
     out = asyncio.run(ok())
     assert extra == [] and out["credits_used"] == 1
+
+
+@pytest.mark.parametrize("url", ["https://example.com:abc", "https://example.com:99999",
+                                 "https://ex..com", "https://" + "a" * 64 + ".com"])
+def test_malformed_addresses_get_a_plain_message(client, monkeypatch, url):
+    monkeypatch.setattr(site_capture, "capture_site", lambda *a: pytest.fail("must not crawl"))
+    monkeypatch.setattr(url_safety.socket, "getaddrinfo", _REAL_GETADDRINFO)
+    r = client.post("/api/ask", data={**FORM, "website_url": url})
+    assert r.status_code == 400
+    assert "Check the address" in r.json()["error"]
+
+
+def test_address_without_https_is_completed(client, monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(site_capture, "capture_site",
+                        lambda url, n, d: seen.update(url=url) or _fake_capture(tmp_path)(url, n, d))
+
+    class _Analyzer:
+        def analyze_design(self, **k):
+            return {"html": "ok"}
+
+    monkeypatch.setattr(app_module, "get_analyzer", lambda: _Analyzer())
+    r = client.post("/api/ask", data={**FORM, "website_url": "www.craigslist.org"})
+    assert r.status_code == 200, r.text
+    assert seen["url"] == "https://www.craigslist.org"
+
+
+@pytest.mark.parametrize("extra", [{"message": "what do you think?"},
+                                   {"figma_url": "https://www.figma.com/design/a/b?node-id=1-2"}])
+def test_web_page_with_something_else_is_refused_not_ignored(client, extra):
+    r = client.post("/api/ask", data={**FORM, "website_url": "https://example.com", **extra})
+    assert r.status_code == 400
+    assert "not more than one" in r.json()["error"]
+
+
+def test_web_page_with_files_is_refused(client):
+    r = client.post("/api/ask", data={**FORM, "website_url": "https://example.com"},
+                    files={"files": ("a.png", b"png", "image/png")})
+    assert r.status_code == 400
+    assert "not more than one" in r.json()["error"]
+
+
+def test_only_a_few_may_wait_for_the_crawler(client, monkeypatch):
+    monkeypatch.setattr(app_module, "_website_waiting", app_module._WEBSITE_MAX_WAITING)
+    monkeypatch.setattr(site_capture, "capture_site", lambda *a: pytest.fail("must not crawl"))
+    r = client.post("/api/ask", data={**FORM, "website_url": "https://example.com"})
+    assert r.status_code == 503
+    assert "try again in a few minutes" in r.json()["error"]
+
+
+def test_long_page_is_analyzed_in_readable_sections(client, monkeypatch, tmp_path):
+    from PIL import Image
+    tall = tmp_path / "page_1.png"
+    Image.new("RGB", (1440, 9000), "white").save(tall)
+    seen = {}
+
+    def capture(url, n, d):
+        page = {"url": url, "title": "Home", "screenshot_path": str(tall)}
+        page["section_paths"], page["cut_short"] = site_capture.cut_into_sections(str(tall))
+        return [page], None
+
+    monkeypatch.setattr(site_capture, "capture_site", capture)
+
+    class _Analyzer:
+        def analyze_design(self, **k):
+            seen.update(k)
+            return {"html": "ok"}
+
+    monkeypatch.setattr(app_module, "get_analyzer", lambda: _Analyzer())
+    r = client.post("/api/ask", data={**FORM, "website_url": "https://example.com"})
+    assert r.status_code == 200, r.text
+    files = [seen["design_file"]] + list(seen["additional_design_files"] or [])
+    assert len(files) == 6                     # 9000 px → 6 sections of ≤1800 px (80 px overlap)
+    assert all(Image.open(f).size[1] <= 1800 for f in files)
+    assert "consecutive sections of ONE long web page" in seen["user_context"]["extra_context"]
+
+
+def test_sections_cap_and_short_pages(tmp_path):
+    from PIL import Image
+    short = tmp_path / "s.png"
+    Image.new("RGB", (1440, 1900), "white").save(short)
+    assert site_capture.cut_into_sections(str(short)) == ([str(short)], False)
+    huge = tmp_path / "h.png"
+    Image.new("RGB", (1440, 20000), "white").save(huge)
+    paths, cut_short = site_capture.cut_into_sections(str(huge))
+    assert len(paths) == site_capture.MAX_SECTIONS and cut_short

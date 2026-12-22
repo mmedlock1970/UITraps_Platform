@@ -9,6 +9,7 @@ Copyright © 2009-present UI Traps LLC. All Rights Reserved.
 """
 
 import os
+import re
 import json
 import secrets
 import asyncio
@@ -3121,6 +3122,11 @@ def _refund_ask_on_failure(fn):
     return wrapper
 
 
+# Live web pages waiting for the crawler service (see the URL branch of /api/ask).
+_WEBSITE_MAX_WAITING = 3
+_website_waiting = 0
+
+
 @app.post("/api/ask", response_model=UnifiedAskResponse)
 @_refund_ask_on_failure
 @_track_live_findings
@@ -3184,8 +3190,16 @@ async def unified_ask(
     if pass1_model is not None and str(pass1_model).strip().lower() not in ("", "sonnet", "opus"):
         raise HTTPException(status_code=400, detail="model not available: choose Sonnet 5 or Opus 4.8.")
 
-    if website_url and website_url.strip() and not files and not (message and message.strip()):
+    if website_url and website_url.strip():
+        # A web page is analyzed on its own: never silently dropped next to files, or read as a
+        # chat question.
+        if files or (message and message.strip()) or (figma_url and figma_url.strip()):
+            raise HTTPException(status_code=400, detail=(
+                "Analyze either uploaded files, a Figma link or a web page in one analysis, not "
+                "more than one. Remove the others and try again."))
         message = website_url.strip()
+        if not re.match(r"^https?://", message, re.IGNORECASE):
+            message = "https://" + message
     intent = detect_intent(message, files, users, tasks, format, figma_url=figma_url, input_type=input_type)
 
     # Validate uploaded file types BEFORE consuming a token, so a rejected upload (e.g. video, or
@@ -3758,12 +3772,13 @@ async def unified_ask(
         # Billed 1 credit per 1-10 pages; if the page can't be opened nothing is charged
         # (the error below makes _refund_ask_on_failure give the credit back).
         from src.url_safety import problem_with
-        from src.site_capture import capture_site, CaptureProblem
+        from src.site_capture import capture_site, CaptureProblem, sections_note, BUSY_MESSAGE
 
         url = (intent.message or "").strip()
         if not url:
             raise HTTPException(status_code=400, detail="No web address provided.")
-        url_problem = problem_with(url)
+        # Looking up the address can take seconds: don't hold up other requests meanwhile.
+        url_problem = await _in_thread(lambda: problem_with(url))
         if url_problem:
             raise HTTPException(status_code=400, detail=url_problem)
         if not intent.has_context:
@@ -3781,19 +3796,29 @@ async def unified_ask(
             except (json.JSONDecodeError, TypeError):
                 _task_list_parsed = []
 
+        # The crawler opens one page at a time; people waiting for it each hold a worker thread
+        # here, which every analysis needs. Only a few may wait; the rest hear "busy" at once.
+        global _website_waiting
+        if _website_waiting >= _WEBSITE_MAX_WAITING:
+            raise HTTPException(status_code=503, detail=BUSY_MESSAGE)
+        _website_waiting += 1
         try:
             with tempfile.TemporaryDirectory() as tmp_dir:
                 try:
                     site_pages, _nav = await _in_thread(lambda: capture_site(url, 1, tmp_dir))
                 except CaptureProblem as problem:
                     raise HTTPException(status_code=422, detail=str(problem))
+                finally:
+                    _website_waiting -= 1
                 _note_ask_screens(len(site_pages))
                 _state = _ask_billing.get()
                 if _state is not None:
                     _state["per_file"] = True   # priced per page, like uploaded screenshots
-                paths = [p["screenshot_path"] for p in site_pages]
+                # Long pages come as readable sections, top to bottom (src/site_capture.py).
+                paths = [s for p in site_pages for s in (p.get("section_paths") or [p["screenshot_path"]])]
 
-                _extra = "\n".join(x for x in (f"Live web page: {url}", extra_context or "") if x)
+                _extra = "\n".join(x for x in (f"Live web page: {url}", sections_note(site_pages),
+                                                extra_context or "") if x)
                 user_context = {"users": users, "tasks": tasks, "format": format, "content_type": content_type,
                                 "extra_context": _extra, "product_context": product_context or "",
                                 "physical_env": physical_env or "", "lighting": lighting or "",
@@ -3830,6 +3855,7 @@ async def unified_ask(
                 return {
                     "success": True,
                     "mode": "analysis",
+                    "kb_version": kb_version,
                     "report_html": result.get("html"),
                     "report_markdown": result.get("markdown"),
                     "statistics": result.get("statistics"),
