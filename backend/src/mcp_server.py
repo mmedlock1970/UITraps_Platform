@@ -674,7 +674,7 @@ def analyze_website(
         max_pages: Pages to analyze, 1–10 (default 1: just this page).
 
     Returns:
-        report_html, report_markdown, statistics, pages_analyzed, screens_found, credits_used, credits_remaining
+        report_html, report_markdown, statistics, pages_analyzed, pages, screens_found, credits_used, credits_remaining
     """
     from .url_safety import problem_with
     from .credits import credits_for_screens
@@ -689,36 +689,23 @@ def analyze_website(
 
     try:
         from .site_capture import capture_site, CaptureProblem
-        from .site_analyzer import SiteAnalyzer
-        from .report_generator import generate_site_report
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             try:
-                site_pages, navigation_graph = capture_site(url, max_pages, tmp_dir)
+                site_pages, _navigation_graph = capture_site(url, max_pages, tmp_dir)
             except CaptureProblem as problem:
                 return {"error": str(problem)}
 
-            pages = len(site_pages)
-            ok, err = _precheck(pages, due=credits_for_screens(pages))
-            if not ok:
-                return {"error": err}
-
+            # Same report as the Trap Analyzer gives for screenshots (severity, confidence matrix,
+            # Trap cards, cropped screen images), billed the same: 1 credit per 1–10 pages.
             user_context = {"users": users, "tasks": tasks, "format": format,
                             "content_type": content_type, "device_type": "desktop",
                             "viewport": "1440×900"}
-            analyzer = SiteAnalyzer()
-            if navigation_graph:
-                analyzer.set_navigation_graph(navigation_graph)
-            result = analyzer.analyze_site(site_pages, user_context)
-            return {
-                "report_html": generate_site_report(result, url),
-                "report_markdown": result.get("markdown", ""),
-                "statistics": result.get("statistics", {}),
-                "site_summary": result.get("site_summary"),
-                "pages_analyzed": pages,
-                "screens_found": pages,
-                **_commit(pages, due=credits_for_screens(pages)),
-            }
+            out = _screenshots_report([p["screenshot_path"] for p in site_pages], user_context)
+            if "error" not in out:
+                out["pages_analyzed"] = len(site_pages)
+                out["pages"] = [{"url": p["url"], "title": p.get("title", "")} for p in site_pages]
+            return out
     except Exception as e:
         logger.error("analyze_website error: %s", e)
         return {"error": f"Website analysis failed: {e}"}

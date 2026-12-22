@@ -266,3 +266,27 @@ def test_plain_identity_drops_the_disguise():
     assert "user_agent" not in plain and "extra_http_headers" not in plain
     assert plain["service_workers"] == "block"
     assert WebCrawler()._guarded_options(opts) == opts          # default behaviour unchanged
+
+
+def test_website_tool_uses_the_current_analyzer_report(monkeypatch, public_dns, tmp_path):
+    """Live pages get the same report as uploaded screenshots (severity, matrix, Trap cards…)."""
+    from src import mcp_server
+    shot = tmp_path / "page_1.png"
+    shot.write_bytes(b"png")
+    monkeypatch.setattr(mcp_server, "_subscriber_id", lambda: None)
+    monkeypatch.setattr(mcp_server, "_precheck", lambda *a, **k: (True, ""))
+    monkeypatch.setattr(site_capture, "capture_site", lambda *a, **k: (
+        [{"url": "https://example.com/", "title": "Home", "screenshot_path": str(shot)}], None))
+    seen = {}
+
+    def fake_report(paths, ctx):
+        seen.update(paths=paths, ctx=ctx)
+        return {"report_html": "<html>current report</html>", "credits_used": 1}
+
+    monkeypatch.setattr(mcp_server, "_screenshots_report", fake_report)
+    fn = getattr(mcp_server.analyze_website, "fn", mcp_server.analyze_website)
+    out = fn(url="https://example.com", users="shoppers", tasks="buy")
+    assert seen["paths"] == [str(shot)]
+    assert seen["ctx"]["users"] == "shoppers"
+    assert out["report_html"] == "<html>current report</html>"
+    assert out["pages_analyzed"] == 1 and out["pages"][0]["url"] == "https://example.com/"
