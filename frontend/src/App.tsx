@@ -826,9 +826,10 @@ export const App: React.FC = () => {
         {/* Tab row — always visible (even while an analysis is running) so the mode's two tabs
             stay present. A single-view mode (or none) renders no tabs, just a separator line. */}
         {/* Chat page: no tabs or line, just two buttons at the right. "+ New Chat" appears once a
-            chat has begun (or from History, to start one); "History" opens past chats. */}
+            chat has begun (or from Recent chats, to start one); "Recent chats" opens past chats. On the
+            start screen the buttons line up with the chat box's right edge (Steve, 2026-12-21). */}
         {chatPage && (
-          <div className={styles.chatTopBar}>
+          <div className={`${styles.chatTopBar} ${view === 'chat' && isEmpty ? styles.chatTopBarStart : ''}`}>
             {(view === 'pastchats' || !isEmpty) && (
               <button type="button" className={styles.chatTopBtn}
                 onClick={() => { unified.clearHistory(); setView('chat'); }}>
@@ -839,7 +840,7 @@ export const App: React.FC = () => {
               className={`${styles.chatTopBtn} ${view === 'pastchats' ? styles.chatTopBtnActive : ''}`}
               aria-pressed={view === 'pastchats'}
               onClick={() => setView('pastchats')}>
-              History
+              Recent chats
             </button>
           </div>
         )}

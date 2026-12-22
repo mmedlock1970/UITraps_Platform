@@ -393,6 +393,14 @@
   flex-shrink: 0;
 }
 
+/* Chat start screen: line "Recent chats" up with the chat box's right edge (box: .chatHero). */
+.chatTopBarStart {
+  width: calc(100% - 48px);   /* the chat box keeps 24px each side on narrow screens */
+  max-width: 780px;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
 /* Analyzer: line the History button up with the form's right edge. */
 .analyzerTopBar {
   margin: 0 24px;
