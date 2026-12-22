@@ -519,3 +519,16 @@
   font-size: 13px;
   color: var(--uitraps-text-muted);
 }
+
+/* Phones (480px and below, the WordPress page's mobile breakpoint): the host page already
+   gives 20px each side, so the outer side spacing here goes to 0 and content reaches the
+   iframe edges. Padding inside cards, inputs and buttons is kept; top/bottom unchanged. */
+@media (max-width: 480px) {
+  .centeredLayout { padding-left: 0; padding-right: 0; }
+  .overlayContainer { padding-left: 0; padding-right: 0; }
+  .reportActions { padding-left: 0; padding-right: 0; }
+  .reportWithChat { padding-left: 0; padding-right: 0; }
+  .chatTopBar { margin-left: 0; margin-right: 0; }
+  .analyzerTopBar { margin-left: 0; margin-right: 0; }
+  .chatTopBarStart { width: 100%; }
+}

@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { ReportViewerProps } from '../api/types';
 import styles from './ReportViewer.module.css';
 
+// The WordPress page's phone breakpoint (matches the 480px media queries in the CSS modules).
+const PHONE = window.matchMedia('(max-width: 480px)');
+
 const DARK_MODE_CSS = `
   /* ── Base ── */
   body, html { background: #1a1a2e !important; color: #e2e8f0 !important; font-family: 'Inter', system-ui, -apple-system, sans-serif !important; }
@@ -237,6 +240,16 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
             style.textContent = '.wrap{max-width:none !important}';
             doc.head.appendChild(style);
           }
+          // Phones (app 480px wide and below): the WordPress page already gives 20px each side,
+          // so the report's own 20px side margin goes (Steve, 2026-12-22). Wider screens unchanged.
+          // Keyed to the app's width, not the report frame's (which is a few px narrower).
+          if (!doc.getElementById('__mobile-edges__')) {
+            const style = doc.createElement('style');
+            style.id = '__mobile-edges__';
+            style.textContent = 'html[data-phone] .wrap{padding-left:0 !important;padding-right:0 !important}';
+            doc.head.appendChild(style);
+          }
+          doc.documentElement.toggleAttribute('data-phone', PHONE.matches);
           iframe.style.height = doc.body.scrollHeight + 40 + 'px';
           applyDarkMode(doc, isDark);
           onContentLoaded?.();
@@ -252,6 +265,16 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
     }
     return () => iframe.removeEventListener('load', onLoad);
   }, [html, isDark, applyDarkMode, onContentLoaded, fillWidth]);
+
+  // Phone width can change (rotation): keep the report's phone flag in step with the app.
+  useEffect(() => {
+    const onChange = () => {
+      const doc = iframeRef.current?.contentDocument;
+      doc?.documentElement?.toggleAttribute('data-phone', PHONE.matches);
+    };
+    PHONE.addEventListener('change', onChange);
+    return () => PHONE.removeEventListener('change', onChange);
+  }, []);
 
   // Toggle dark mode without reloading the iframe
   useEffect(() => {

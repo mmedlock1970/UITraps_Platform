@@ -189,3 +189,10 @@
   background: var(--uitraps-bg-hover);
   color: var(--uitraps-text);
 }
+
+/* Phones (480px and below, the WordPress page's mobile breakpoint): the host page already
+   gives 20px each side, so the outer side spacing here goes to 0 and content reaches the
+   iframe edges. Padding inside cards, inputs and buttons is kept; top/bottom unchanged. */
+@media (max-width: 480px) {
+  .container { padding-left: 0; padding-right: 0; }
+}

@@ -1060,3 +1060,12 @@
   cursor: not-allowed;
 }
 
+
+/* Phones (480px and below, the WordPress page's mobile breakpoint): the host page already
+   gives 20px each side, so the outer side spacing here goes to 0 and content reaches the
+   iframe edges. Padding inside cards, inputs and buttons is kept; top/bottom unchanged. */
+@media (max-width: 480px) {
+  .form { padding-left: 0; padding-right: 0; }
+  /* Four Tenet buttons can't fit across a phone (they overflowed the page): two columns. */
+  .tenetGrid { grid-template-columns: repeat(2, 1fr); }
+}
