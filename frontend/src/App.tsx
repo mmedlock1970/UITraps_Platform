@@ -840,7 +840,7 @@ export const App: React.FC = () => {
               className={`${styles.chatTopBtn} ${view === 'pastchats' ? styles.chatTopBtnActive : ''}`}
               aria-pressed={view === 'pastchats'}
               onClick={() => setView('pastchats')}>
-              Recent chats
+              Recent Chats
             </button>
           </div>
         )}
