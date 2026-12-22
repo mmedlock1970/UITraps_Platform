@@ -367,6 +367,9 @@ class UITrapsAnalyzer:
                 if _split_any:
                     _screen_tmp = tempfile.TemporaryDirectory(prefix="uitraps_screens_")
                 _screens, _labels = [], []
+                # Where each screen sits in its artifact (normalized), so a finding's box can be
+                # placed back on the original — e.g. call-outs on a Figma frame (src/figma_callouts.py).
+                _boxes_out = []
                 _cap = screen_groups.MAX_CLOSE_LOOK_SCREENS
                 for _i, (_p, _boxes) in enumerate(zip(_design_files, _found)):
                     _room = _cap - len(_screens)
@@ -377,15 +380,18 @@ class UITrapsAnalyzer:
                         _screens += screen_groups.crop_screens(
                             _p, _boxes, os.path.join(_screen_tmp.name, f"artifact_{_i + 1:02d}"))
                         _labels += [b["label"] for b in _boxes]
+                        _boxes_out += [screen_groups.crop_box(b, _i) for b in _boxes]
                     else:
                         _screens.append(_p)
                         _labels.append("")
+                        _boxes_out.append({"artifact": _i, "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0})
                 if _n_found > _cap:
                     _cap_note = (f"Found {_n_found} screens; the first {_cap} were reviewed closely "
                                  f"and billed. The whole-flow review covered every screen.")
                     frame_notice = f"{frame_notice} {_cap_note}" if frame_notice else _cap_note
                     _screens, _labels = _screens[:_cap], _labels[:_cap]
-                _screen_plan = {"screens": _screens,
+                    _boxes_out = _boxes_out[:_cap]
+                _screen_plan = {"screens": _screens, "boxes": _boxes_out,
                                 "labels": _labels if any(_labels) else None,
                                 "artifacts": list(_design_files) if _split_any else None}
                 if _split_any:
@@ -603,6 +609,13 @@ class UITrapsAnalyzer:
         metadata['profile'] = profile
         metadata['truncated'] = _truncated
         metadata['screens_found'] = _screens_found
+        # Where each screen_index of a finding's regions sits in the submitted artifacts: the
+        # screens (cut-outs or whole artifacts), then — when screens were cut out — the artifacts.
+        if _screen_plan is not None:
+            metadata['screen_map'] = {
+                "screens": list(_screen_plan.get("boxes") or []),
+                "artifacts_after_screens": len(_screen_plan["artifacts"] or []),
+            }
         if _screen_pass_info:
             metadata['screen_passes'] = _screen_pass_info
         if _self_serve:

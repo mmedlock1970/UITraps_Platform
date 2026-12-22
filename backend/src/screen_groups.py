@@ -243,6 +243,15 @@ def find_screens_many(analyzer, image_paths: List[str]) -> Tuple[List[List[Dict[
     return [r[0] for r in results], _sum_usage(*[r[1] for r in results])
 
 
+def crop_box(b: Dict[str, Any], artifact: int) -> Dict[str, Any]:
+    """The part of its artifact (normalized 0..1) that crop_screens cuts out for box b: the box
+    plus the same small margin, clamped to the image."""
+    mx, my = b["width"] * 0.03, b["height"] * 0.03
+    x1 = max(0.0, b["x"] - mx); y1 = max(0.0, b["y"] - my)
+    x2 = min(1.0, b["x"] + b["width"] + mx); y2 = min(1.0, b["y"] + b["height"] + my)
+    return {"artifact": artifact, "x": x1, "y": y1, "width": max(0.0, x2 - x1), "height": max(0.0, y2 - y1)}
+
+
 def crop_screens(image_path: str, boxes: List[Dict[str, Any]], out_dir: str) -> List[str]:
     """Cut each box out of the full-resolution image (small margin), enlarging small cut-outs so
     their text stays legible. Returns the PNG paths, in box order."""

@@ -68,7 +68,8 @@ mcp = FastMCP(
         "to 10 screens; bigger analyses cost more credits. Charged only when it succeeds. "
         "Use ask_about_traps for questions about the framework: 1 credit per 10 questions. "
         "A screenshot pasted into the chat can't be passed to a tool: call get_upload_link and "
-        "have the user upload it, then analyze_uploaded. For a live web page, use analyze_website."
+        "have the user upload it, then analyze_uploaded. For a live web page, use analyze_website. "
+        "When showing analyze_figma findings in a Figma file, follow its figma_display_instructions."
     ),
 )
 
@@ -331,7 +332,10 @@ def analyze_figma(
         max_frames: No longer used (one frame is analyzed); accepted for older clients.
 
     Returns:
-        report_html, report_markdown, statistics, site_summary, pages_analyzed, screens_found, file_name, credits_used, credits_remaining
+        report_html, report_markdown, statistics, site_summary, pages_analyzed, screens_found, file_name, credits_used, credits_remaining,
+        figma_callouts (each finding with its trap, Tenet colour, severity and where it is on the frame) and
+        figma_display_instructions (how to show the findings on the Figma canvas). When you place the findings
+        in the Figma file, follow figma_display_instructions.
     """
     if not os.environ.get("FIGMA_TOKEN"):
         return {"error": "Figma analysis unavailable — FIGMA_TOKEN not configured on server."}
@@ -360,6 +364,14 @@ def analyze_figma(
             result = UITrapsAnalyzer().analyze_flow_diagram(frames=frames, user_context=user_context)
             report = result.get("report") or {}
             found = _screens_found(result, screens)
+            # Call-outs for the Figma canvas (src/figma_callouts.py). Never blocks the report.
+            try:
+                from .figma_callouts import build_callouts, DISPLAY_INSTRUCTIONS
+                callouts = build_callouts(report, frames[0], result.get("metadata"), user_context)
+                display = DISPLAY_INSTRUCTIONS
+            except Exception as e:
+                logger.warning("figma call-outs skipped: %s", e)
+                callouts, display = None, ""
             return {
                 "report_html": result.get("html", ""),
                 "report_markdown": result.get("markdown", ""),
@@ -369,6 +381,8 @@ def analyze_figma(
                 "pages_analyzed": 1,
                 "screens_found": found,
                 "file_name": file_name,
+                "figma_callouts": callouts,
+                "figma_display_instructions": display,
                 **_commit(1, found),
             }
 
