@@ -133,11 +133,28 @@ def _still_running(job_id: str) -> dict:
     }
 
 
+# Clients read a tool result from the top and may cut a long one short (Figma's agent stopped
+# before the findings, 2026-12-22). report_html embeds every image and runs to hundreds of KB,
+# so it always goes LAST; the compact parts (call-outs, summary, markdown) come first.
+_FIRST = ("error", "status", "figma_display_instructions", "figma_callouts", "site_summary",
+          "statistics", "report_markdown")
+
+
+def _compact_first(result):
+    if not isinstance(result, dict):
+        return result
+    out = {k: result[k] for k in _FIRST if k in result}
+    out.update({k: v for k, v in result.items() if k not in out and k != "report_html"})
+    if "report_html" in result:
+        out["report_html"] = result["report_html"]
+    return out
+
+
 def _ticketed(fn):
     @_ft.wraps(fn)
     def run(*args, **kwargs):
         ctx = _cv.copy_context()          # carries the caller's key, so billing works on the worker
-        future = _job_pool.submit(ctx.run, fn, *args, **kwargs)
+        future = _job_pool.submit(ctx.run, lambda: _compact_first(fn(*args, **kwargs)))
         try:
             return future.result(timeout=INLINE_WAIT)
         except _cf.TimeoutError:

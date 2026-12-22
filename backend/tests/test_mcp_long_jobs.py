@@ -68,3 +68,17 @@ def test_failed_job_reports_error(monkeypatch):
 def test_server_instructions_forbid_lookalike_findings():
     text = ms.mcp.instructions
     assert "get_analysis_result" in text and "don't substitute your own trap analysis" in text
+
+
+def test_compact_parts_come_before_the_big_html(monkeypatch):
+    """Figma's agent cut the result short before the findings: report_html (images, 100s of KB)
+    must come last, call-outs and markdown first."""
+    monkeypatch.setattr(ms, "INLINE_WAIT", 2)
+
+    def analyze_x() -> dict:
+        return {"report_html": "<big>", "report_markdown": "md", "credits_used": 1,
+                "figma_callouts": {"findings": []}, "figma_display_instructions": "draw"}
+    keys = list(ms._ticketed(analyze_x)().keys())
+    assert keys[0] == "figma_display_instructions" and keys[1] == "figma_callouts"
+    assert keys[-1] == "report_html" and set(keys) == {"report_html", "report_markdown", "credits_used",
+                                                       "figma_callouts", "figma_display_instructions"}
