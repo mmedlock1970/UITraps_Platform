@@ -93,3 +93,17 @@ def test_full_report_on_request(monkeypatch, tmp_path):
                                    include_full_report=True)
     assert out["report_html"] == "<p>r</p>" and out["report_markdown"] == "m"
     assert list(out)[-1] == "report_html"
+
+
+def test_draw_script_embeds_the_callouts_and_style():
+    from src.figma_draw_script import build_draw_script
+    report = {"critical_issues": [_f("Invisible Element", "UNDERSTANDABLE",
+                                     regions=[{"screen_index": 0, "x": 0.1, "y": 0.5, "width": 0.2, "height": 0.05}])]}
+    js = build_draw_script(fc.build_callouts(report, FRAME))
+    assert '"node_id": "12:34"' in js and "#2B4C6F" in js and "INVISIBLE ELEMENT" in js
+    assert "UI Traps findings" in js and "__DATA__" not in js
+
+
+def test_instructions_rule_out_annotations():
+    t = fc.DISPLAY_INSTRUCTIONS
+    assert "figma_draw_script" in t and "Never use Figma annotations" in t and "white text" in t

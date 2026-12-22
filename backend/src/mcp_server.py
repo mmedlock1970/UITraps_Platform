@@ -136,7 +136,7 @@ def _still_running(job_id: str) -> dict:
 # Clients read a tool result from the top and may cut a long one short (Figma's agent stopped
 # before the findings, 2026-12-22). report_html embeds every image and runs to hundreds of KB,
 # so it always goes LAST; the compact parts (call-outs, summary, markdown) come first.
-_FIRST = ("error", "status", "figma_display_instructions", "figma_callouts", "site_summary",
+_FIRST = ("error", "status", "figma_display_instructions", "figma_draw_script", "figma_callouts", "site_summary",
           "statistics", "report_markdown")
 
 
@@ -442,7 +442,7 @@ def analyze_figma(
         statistics, site_summary, pages_analyzed, screens_found, file_name, credits_used, credits_remaining,
         report_html and report_markdown (only with include_full_report=true),
         figma_callouts (each finding with its trap, Tenet colour, severity and where it is on the frame) and
-        figma_display_instructions (how to show the findings on the Figma canvas). When you place the findings
+        figma_display_instructions (how to show the findings on the Figma canvas), figma_draw_script (Figma Plugin API code that draws them all in one run). When you place the findings
         in the Figma file, follow figma_display_instructions.
     """
     if not os.environ.get("FIGMA_TOKEN"):
@@ -475,11 +475,13 @@ def analyze_figma(
             # Call-outs for the Figma canvas (src/figma_callouts.py). Never blocks the report.
             try:
                 from .figma_callouts import build_callouts, DISPLAY_INSTRUCTIONS
+                from .figma_draw_script import build_draw_script
                 callouts = build_callouts(report, frames[0], result.get("metadata"), user_context)
                 display = DISPLAY_INSTRUCTIONS
+                draw_script = build_draw_script(callouts)
             except Exception as e:
                 logger.warning("figma call-outs skipped: %s", e)
-                callouts, display = None, ""
+                callouts, display, draw_script = None, "", ""
             # Compact by default (Steve, 2026-12-22): in Figma only the call-outs are needed, and the
             # full report (images inside, 100s of KB) overflowed what Figma's agent reads.
             full = {"report_html": result.get("html", ""),
@@ -494,6 +496,7 @@ def analyze_figma(
                 "file_name": file_name,
                 "figma_callouts": callouts,
                 "figma_display_instructions": display,
+                "figma_draw_script": draw_script,
                 **_commit(1, found),
             }
 
