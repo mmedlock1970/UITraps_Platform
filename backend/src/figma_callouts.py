@@ -44,11 +44,13 @@ _ARRAYS = (("critical_issues", "High"), ("moderate_issues", "Medium"), ("minor_i
 _CONFIDENCE = {"high": "High", "medium": "Medium", "low": "Low"}
 
 DISPLAY_INSTRUCTIONS = (
-    "To show these findings in Figma: if you can run Figma Plugin API code in the file, run "
-    "figma_draw_script exactly as given, in ONE call. It draws every call-out beside the frame in "
-    "the UI Traps house style (trap name in white on its Tenet colour, the report's fonts and "
-    "severity colours), with an outline on each issue and a leader line, grouped as 'UI Traps "
-    "findings'. Don't rewrite it or draw the call-outs one by one.\n"
+    "To show these findings in Figma: if you can run Figma Plugin API code in the file, run each "
+    "script in figma_draw_scripts exactly as given, one run per script, in order (the first clears "
+    "call-outs from an earlier run; each adds its boxes to the group 'UI Traps findings'). They "
+    "draw every call-out beside the frame in the UI Traps house style (trap name in white on its "
+    "Tenet colour, the report's fonts and severity colours), with an outline on each issue and a "
+    "leader line. Don't rewrite them or draw the call-outs one by one. If a script is still too "
+    "long for one run, say so and give its length.\n"
     "Never use Figma annotations, Dev Mode annotations, comments or sticky notes for these: they "
     "are fixed dark boxes and can't show the Tenet colours.\n"
     "Only if you can't run code: draw each finding in figma_callouts.findings yourself as a "

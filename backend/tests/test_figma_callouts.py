@@ -95,15 +95,19 @@ def test_full_report_on_request(monkeypatch, tmp_path):
     assert list(out)[-1] == "report_html"
 
 
-def test_draw_script_embeds_the_callouts_and_style():
-    from src.figma_draw_script import build_draw_script
-    report = {"critical_issues": [_f("Invisible Element", "UNDERSTANDABLE",
-                                     regions=[{"screen_index": 0, "x": 0.1, "y": 0.5, "width": 0.2, "height": 0.05}])]}
-    js = build_draw_script(fc.build_callouts(report, FRAME))
-    assert '"node_id": "12:34"' in js and "#2B4C6F" in js and "INVISIBLE ELEMENT" in js
-    assert "UI Traps findings" in js and "__DATA__" not in js
+def test_draw_scripts_embed_the_callouts_and_stay_short():
+    from src.figma_draw_script import build_draw_scripts, MAX_CHARS
+    long = "A sentence about the problem that runs on. " * 8
+    report = {"minor_issues": [_f(f"Trap {i}", "UNDERSTANDABLE", "Low", problem=long, recommendation=long,
+                                  regions=[{"screen_index": 0, "x": 0.1, "y": 0.05 * i, "width": 0.2, "height": 0.05}])
+                               for i in range(16)]}
+    scripts = build_draw_scripts(fc.build_callouts(report, FRAME))
+    assert len(scripts) > 1 and all(len(s) <= MAX_CHARS for s in scripts)
+    assert '"first":true' in scripts[0] and all('"first":false' in s for s in scripts[1:])
+    assert all('"id":"12:34"' in s and "#2B4C6F" in s for s in scripts)
+    assert sum(s.count('"n":"') for s in scripts) == 16
 
 
 def test_instructions_rule_out_annotations():
     t = fc.DISPLAY_INSTRUCTIONS
-    assert "figma_draw_script" in t and "Never use Figma annotations" in t and "white text" in t
+    assert "figma_draw_scripts" in t and "Never use Figma annotations" in t and "white text" in t
