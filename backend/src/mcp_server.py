@@ -69,7 +69,12 @@ mcp = FastMCP(
         "Use ask_about_traps for questions about the framework: 1 credit per 10 questions. "
         "A screenshot pasted into the chat can't be passed to a tool: call get_upload_link and "
         "have the user upload it, then analyze_uploaded. For a live web page, use analyze_website. "
-        "When showing analyze_figma findings in a Figma file, follow its figma_display_instructions."
+        "When showing analyze_figma findings in a Figma file, follow its figma_display_instructions. "
+        "An analysis that takes a while answers {status: running, job_id}: call get_analysis_result "
+        "with that job_id (repeat while it says running) to get the report. "
+        "Only label findings with UI Traps trap names, Tenets and severities when they come from a "
+        "UI Traps tool result. If a run fails or times out, say so and offer to retry; don't "
+        "substitute your own trap analysis."
     ),
 )
 
@@ -84,8 +89,67 @@ if os.environ.get("MCP_AUTH_DISABLED", "").strip():
 
 
 def _keyed_tool(fn):
-    """Register an analysis tool (kept as a single place to gate tool registration)."""
+    """Register an analysis tool (kept as a single place to gate tool registration).
+    analyze_* tools can take minutes, longer than some clients wait (Figma's agent timed out,
+    2026-12-22): they answer within ~25 s either way — the result, or a job_id to collect it
+    with get_analysis_result (see _ticketed)."""
+    if fn.__name__.startswith("analyze_"):
+        fn = _ticketed(fn)
     return mcp.tool()(fn)
+
+
+# ── Long analyses: answer in time, finish in the background ───────────────────
+# A tool call that outlives the client's patience is dropped, and the user sees nothing (and may
+# still be charged). So an analysis runs on a worker; if it isn't done within INLINE_WAIT seconds
+# the tool returns {"status": "running", "job_id": ...} and the client calls get_analysis_result.
+# Jobs live in memory (one server process) for JOB_TTL seconds, visible only to whoever started them.
+
+import concurrent.futures as _cf
+import contextvars as _cv
+import functools as _ft
+import secrets as _secrets
+import threading as _th
+import time as _time
+
+INLINE_WAIT = float(os.environ.get("MCP_INLINE_WAIT", "25"))
+JOB_TTL = 3600
+_job_pool = _cf.ThreadPoolExecutor(max_workers=int(os.environ.get("MCP_JOB_WORKERS", "6")),
+                                   thread_name_prefix="mcp-job")
+_jobs: dict = {}
+_jobs_lock = _th.Lock()
+
+
+def _job_owner() -> str:
+    return mcp_api_key.get() or ""
+
+
+def _still_running(job_id: str) -> dict:
+    return {
+        "status": "running",
+        "job_id": job_id,
+        "message": ("The analysis is still running (they take 1–3 minutes). Call "
+                    "get_analysis_result with this job_id to get the report; each call waits up to "
+                    f"{int(INLINE_WAIT)} seconds. Don't present findings until it returns the report."),
+    }
+
+
+def _ticketed(fn):
+    @_ft.wraps(fn)
+    def run(*args, **kwargs):
+        ctx = _cv.copy_context()          # carries the caller's key, so billing works on the worker
+        future = _job_pool.submit(ctx.run, fn, *args, **kwargs)
+        try:
+            return future.result(timeout=INLINE_WAIT)
+        except _cf.TimeoutError:
+            job_id = _secrets.token_urlsafe(16)
+            now = _time.time()
+            with _jobs_lock:
+                for k in [k for k, j in _jobs.items() if now - j["created"] > JOB_TTL]:
+                    _jobs.pop(k, None)
+                _jobs[job_id] = {"owner": _job_owner(), "future": future, "created": now,
+                                 "tool": fn.__name__}
+            return _still_running(job_id)
+    return run
 
 
 # ── Lazy service factories ────────────────────────────────────────────────────
@@ -229,6 +293,29 @@ def _as_png_or_jpeg(path: str) -> str:
 
 
 # ── Tools ─────────────────────────────────────────────────────────────────────
+
+@mcp.tool()
+def get_analysis_result(job_id: str) -> dict:
+    """
+    Collect the result of an analysis that answered {"status": "running", "job_id": ...}.
+
+    Waits up to ~25 seconds. Returns the analysis result (the same fields the analyze tool would
+    have returned), or {"status": "running", ...} again — then call this again with the same
+    job_id. Results are kept for an hour. Free: the analysis was charged once, when it succeeded.
+    """
+    with _jobs_lock:
+        job = _jobs.get((job_id or "").strip())
+    if not job or job["owner"] != _job_owner():
+        return {"error": "No analysis with that job_id (it may have expired, or the server restarted). "
+                         "Run the analysis again."}
+    try:
+        return job["future"].result(timeout=INLINE_WAIT)
+    except _cf.TimeoutError:
+        return _still_running(job_id)
+    except Exception as e:
+        logger.error("analysis job %s failed: %s", job["tool"], e)
+        return {"error": f"The analysis failed: {e}"}
+
 
 @_keyed_tool
 def analyze_screenshots(

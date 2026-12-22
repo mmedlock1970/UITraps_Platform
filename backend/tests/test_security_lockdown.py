@@ -139,7 +139,9 @@ def test_webhook_secret_must_match(prod, monkeypatch):
 def test_connector_exposes_only_analysis_and_question_tools():
     tools = {t.name for t in asyncio.run(mcp.list_tools())}
     assert tools == {"analyze_screenshots", "analyze_figma", "analyze_pdf", "analyze_video",
-                     "analyze_website", "get_upload_link", "analyze_uploaded", "ask_about_traps"}
+                     "analyze_website", "get_upload_link", "analyze_uploaded", "ask_about_traps",
+                     # collects a long analysis's result — the caller's own jobs only (2026-12-22)
+                     "get_analysis_result"}
 
 
 def test_connector_has_no_prompts_and_no_kb_tools():
