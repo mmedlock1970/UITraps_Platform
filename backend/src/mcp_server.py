@@ -27,6 +27,7 @@ import os
 import re
 import base64
 import tempfile
+import time
 import logging
 from pathlib import Path
 
@@ -454,6 +455,7 @@ def analyze_figma(
         from .credits import screens_for_figma_frames
 
         with tempfile.TemporaryDirectory() as tmp_dir:
+            _t0 = time.time()
             try:
                 figma_result = FigmaAnalyzer().analyze_figma_file(figma_url, tmp_dir)
             except FrameLinkRequired as e:
@@ -469,9 +471,20 @@ def analyze_figma(
                 return {"error": err}
 
             user_context = {"users": users, "tasks": tasks, "format": format, "content_type": content_type}
+            _t1 = time.time()
             result = UITrapsAnalyzer().analyze_flow_diagram(frames=frames, user_context=user_context)
+            _t2 = time.time()
             report = result.get("report") or {}
             found = _screens_found(result, screens)
+            # Where the time went (Steve: make it faster, 2026-12-22).
+            _meta = result.get("metadata") or {}
+            timing = {"figma_export_seconds": round(_t1 - _t0, 1),
+                      "analysis_seconds": round(_t2 - _t1, 1),
+                      "screens_analyzed": found,
+                      "close_look_passes": int((_meta.get("screen_passes") or {}).get("groups") or 0)
+                      if isinstance(_meta.get("screen_passes"), dict) else 0,
+                      "model": _meta.get("model")}
+            logger.info("analyze_figma timing: %s", timing)
             # Call-outs for the Figma canvas (src/figma_callouts.py). Never blocks the report.
             try:
                 from .figma_callouts import build_callouts, DISPLAY_INSTRUCTIONS
@@ -497,6 +510,7 @@ def analyze_figma(
                 "figma_callouts": callouts,
                 "figma_display_instructions": display,
                 "figma_draw_script": draw_script,
+                "timing": timing,
                 **_commit(1, found),
             }
 

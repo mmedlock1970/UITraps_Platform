@@ -27,7 +27,9 @@ def test_slow_analysis_gives_job_id_then_result(monkeypatch):
         out = _tool(0.6, seen)(x=7)
         assert out["status"] == "running" and out["job_id"]
         first = ms.get_analysis_result(out["job_id"])
-        if first.get("status") == "running":
+        for _ in range(20):                       # each call waits up to INLINE_WAIT
+            if first.get("status") != "running":
+                break
             first = ms.get_analysis_result(out["job_id"])
         assert first == {"report_html": "r7"}
         assert ms.get_analysis_result(out["job_id"]) == {"report_html": "r7"}   # can collect again
