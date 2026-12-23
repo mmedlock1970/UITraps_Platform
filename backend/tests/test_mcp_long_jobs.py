@@ -90,3 +90,10 @@ def test_users_are_told_an_analysis_takes_a_minute_or_two():
     assert "1–2 minutes" in ms.mcp.instructions
     assert "1–2 minutes" in (ms.analyze_figma.__doc__ or "")
     assert "still working" in ms._still_running("j")["message"]
+
+
+def test_figma_results_are_put_on_the_canvas_not_only_summarized():
+    assert "don't only summarize" in ms.mcp.instructions
+    assert "figma_display_instructions" in (ms.get_analysis_result.__doc__ or "")
+    from src.figma_callouts import DISPLAY_INSTRUCTIONS
+    assert DISPLAY_INSTRUCTIONS.startswith("Do this now")

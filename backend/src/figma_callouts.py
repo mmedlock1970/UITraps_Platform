@@ -54,7 +54,8 @@ TENET_ANNOTATION_COLORS = {
 # findings go in as annotations: one per finding, pinned to the element. The coloured category
 # label is the TRAP name, in its Tenet's nearest annotation colour (Steve, 2026-12-22).
 DISPLAY_INSTRUCTIONS = (
-    "Add each entry in figma_callouts.findings to the Figma file as a native annotation.\n"
+    "Do this now, before or alongside your chat summary (unless the user asked for something "
+    "else): add each entry in figma_callouts.findings to the Figma file as a native annotation.\n"
     "Categories: create (or reuse) one annotation category per trap, labelled with the trap name "
     "(finding.annotation.category) in finding.annotation.category_color (its Tenet's colour). Give "
     "each annotation its finding's category.\n"

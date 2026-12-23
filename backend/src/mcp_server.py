@@ -70,7 +70,9 @@ mcp = FastMCP(
         "Use ask_about_traps for questions about the framework: 1 credit per 10 questions. "
         "A screenshot pasted into the chat can't be passed to a tool: call get_upload_link and "
         "have the user upload it, then analyze_uploaded. For a live web page, use analyze_website. "
-        "When showing analyze_figma findings in a Figma file, follow its figma_display_instructions. "
+        "When an analyze_figma result arrives (directly or from get_analysis_result), add its findings "
+        "to the Figma canvas as annotations by following its figma_display_instructions, unless the "
+        "user asked for something else; don't only summarize them in the chat. "
         "A thorough analysis takes time: before calling an analyze tool, tell the user it usually "
         "takes 1–2 minutes (longer for big frames or many screens), so they know to wait. "
         "An analysis that takes a while answers {status: running, job_id}: call get_analysis_result "
@@ -322,7 +324,8 @@ def get_analysis_result(job_id: str) -> dict:
 
     Waits up to ~25 seconds. Returns the analysis result (the same fields the analyze tool would
     have returned), or {"status": "running", ...} again — then call this again with the same
-    job_id. Results are kept for an hour. Free: the analysis was charged once, when it succeeded.
+    job_id. For an analyze_figma result, then add the findings to the Figma canvas by following its
+    figma_display_instructions (unless the user asked for something else). Results are kept for an hour. Free: the analysis was charged once, when it succeeded.
     """
     with _jobs_lock:
         job = _jobs.get((job_id or "").strip())
@@ -428,7 +431,8 @@ def analyze_figma(
     Analyze one Figma frame for UI usability traps.
 
     A thorough review: it usually takes 1–2 minutes (longer for frames with many screens).
-    Tell the user that before calling it.
+    Tell the user that before calling it. When the result arrives, add the findings to the canvas
+    as annotations by following figma_display_instructions (unless the user asked otherwise).
 
     The link must point to a single frame (in Figma: right-click the frame → Copy/Paste as →
     Copy link to selection). The frame may show one screen or several (a flow, a board of
