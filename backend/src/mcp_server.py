@@ -489,6 +489,8 @@ def analyze_figma(
                       if isinstance(_meta.get("screen_passes"), dict) else 0,
                       "model": _meta.get("model"),
                       "write_up": "standard" if include_full_report else "brief"}
+            if isinstance(_meta.get("screen_passes"), dict) and _meta["screen_passes"].get("step_seconds"):
+                timing["steps"] = _meta["screen_passes"]["step_seconds"]
             logger.info("analyze_figma timing: %s", timing)
             # Call-outs for the Figma canvas (src/figma_callouts.py). Never blocks the report.
             try:

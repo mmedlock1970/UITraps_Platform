@@ -357,10 +357,13 @@ class UITrapsAnalyzer:
         # given close looks. Standard one-pass analysis only; self-serve and two-pass keep theirs.
         _screen_plan = None
         _screen_tmp = None
+        _find_seconds = None
         _finder_usage = None
         if (not _self_serve and mode != "twopass"
                 and all(Path(p).suffix.lower() in (".png", ".jpg", ".jpeg") for p in _design_files)):
+            _t_find = time.time()
             _found, _finder_usage = screen_groups.find_screens_many(self, _design_files)
+            _find_seconds = round(time.time() - _t_find, 1)
             _split_any = any(_found)
             _n_found = sum(len(b) if b else 1 for b in _found)
             if _split_any or _n_found >= screen_groups.MIN_SCREENS_FOR_GROUPS:
@@ -500,6 +503,12 @@ class UITrapsAnalyzer:
         # file. Billing reads this (src/credits.py).
         _screens_found = len(_screen_plan["screens"]) if _screen_plan else len(_design_files)
         _screen_pass_info = report.pop("_screen_passes", None)
+        # Where the time went, step by step (observability only; Steve: make it faster, 2026-12-22).
+        if isinstance(_screen_pass_info, dict):
+            _steps = _screen_pass_info.setdefault("step_seconds", {})
+            if _find_seconds is not None:
+                _steps["find_screens"] = _find_seconds
+            _steps["before_finishing"] = round(time.time() - start_time, 1)
 
         # Step 6: Calculate metadata
         duration = time.time() - start_time
@@ -705,6 +714,8 @@ class UITrapsAnalyzer:
         from concurrent.futures import ThreadPoolExecutor
         screens, labels, artifacts = plan["screens"], plan.get("labels"), plan.get("artifacts")
         n = len(screens)
+        _t0 = time.time()
+        _clock = {"groups": {}}
         images = [self._load_image(p) for p in screens]
         groups = screen_groups.plan_groups(n)
 
@@ -717,6 +728,7 @@ class UITrapsAnalyzer:
 
         def _flow():
             _CALL_STARTED.set(started)
+            _a = time.time()
             try:
                 if artifacts:
                     # Screens were cut out of artifacts: the whole-flow pass sees the artifacts as
@@ -731,6 +743,7 @@ class UITrapsAnalyzer:
                 return self._pass1(design_file=screens[0],
                                    preloaded_images=build_multi_screen_blocks(flow_images, labels=labels), **common)
             finally:
+                _clock["whole_flow_pass"] = round(time.time() - _a, 1)
                 started.set()
 
         def _group(rng):
@@ -740,12 +753,17 @@ class UITrapsAnalyzer:
             # Close looks feed live findings (screen numbers shifted to the whole flow's).
             if _live_id:
                 live_findings.LIVE_TARGET.set((_live_id, a))
-            return self._pass1(design_file=screens[a], preloaded_images=blocks, **common)
+            _a = time.time()
+            try:
+                return self._pass1(design_file=screens[a], preloaded_images=blocks, **common)
+            finally:
+                _clock["groups"][f"screens {a + 1}-{b}"] = round(time.time() - _a, 1)
 
         ex = ThreadPoolExecutor(max_workers=1 + min(len(groups), screen_groups.MAX_PARALLEL_PASSES))
         try:
             f_flow = ex.submit(_flow)
             started.wait(timeout=90)
+            _clock["wait_before_close_looks"] = round(time.time() - _t0, 1)
             # The whole-flow pass must succeed: if it already failed, don't start (and pay for) the
             # close looks — the analysis fails either way.
             if f_flow.done() and f_flow.exception() is not None:
@@ -776,12 +794,16 @@ class UITrapsAnalyzer:
         flow_map = ((lambda i: n + min(max(i, 0), len(artifacts) - 1)) if artifacts
                     else (lambda i: min(max(i, 0), n - 1)))
         live_findings.set_phase(_live_id, "merging")
+        _clock["passes_total"] = round(time.time() - _t0, 1)
+        _tm = time.time()
         merged, merge_usage = screen_groups.merge_reports(
             self, flow_rep, flow_map, group_reps, [g[0] for g in groups], [g[1] - g[0] for g in groups])
+        _clock["merge_duplicates"] = round(time.time() - _tm, 1)
         merged["_usage_last"] = _sum_usage(*usages, merge_usage)
         if truncated:
             merged["_truncated"] = True
         merged["_screen_passes"]["groups_failed"] = sum(1 for r in group_reps if r is None)
+        merged["_screen_passes"]["step_seconds"] = _clock
         return merged
 
     def _crop_findings_regions(self, findings, image_paths) -> None:
