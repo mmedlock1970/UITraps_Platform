@@ -68,17 +68,25 @@ DISPLAY_INSTRUCTIONS = (
 )
 
 
+def _first_sentence(text: str, limit: int = 160) -> str:
+    """The first sentence, trimmed to `limit` characters (Figma annotations stay short)."""
+    import re
+    text = " ".join((text or "").split())
+    m = re.match(r"(.+?[.!?])(\s|$)", text)
+    out = m.group(1) if m else text
+    return out if len(out) <= limit else out[: limit - 1].rsplit(" ", 1)[0] + "…"
+
+
 def _label(it: dict) -> str:
-    """Annotation text: trap name in bold first, then the specifics."""
-    lines = [f"**{it['trap_name']}** · Trap {int(it['trap_number']):02d}"]
+    """Concise annotation text (Steve, 2026-12-22): trap name in bold, the headline, severity and
+    confidence, and a one-sentence fix. The full description stays in figma_callouts."""
+    lines = [f"**{it['trap_name']}**"]
     if it.get("headline"):
         lines.append(it["headline"])
-    lines.append(f"Severity: **{it['severity']}** · Confidence: {it['confidence']}")
-    if it.get("description"):
-        lines.append(it["description"])
+    lines.append(f"{it['severity']} severity · {it['confidence']} confidence")
     if it.get("recommendation"):
-        lines.append(f"**Recommendation:** {it['recommendation']}")
-    return "\n\n".join(lines)
+        lines.append(f"**Fix:** {_first_sentence(it['recommendation'])}")
+    return "\n".join(lines)
 
 
 def _num(v, lo=0.0, hi=1.0) -> Optional[float]:

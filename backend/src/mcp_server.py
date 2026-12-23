@@ -490,6 +490,11 @@ def analyze_figma(
                 from .figma_callouts import build_callouts, DISPLAY_INSTRUCTIONS
                 callouts = build_callouts(report, frames[0], result.get("metadata"), user_context)
                 display = DISPLAY_INSTRUCTIONS
+                if not include_full_report:
+                    # Less for Figma's AI to read: the annotation text already carries what's shown.
+                    for _f in callouts.get("findings") or []:
+                        _f.pop("description", None)
+                        _f.pop("recommendation", None)
             except Exception as e:
                 logger.warning("figma call-outs skipped: %s", e)
                 callouts, display = None, ""
