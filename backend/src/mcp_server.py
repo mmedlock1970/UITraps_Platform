@@ -70,9 +70,12 @@ mcp = FastMCP(
         "Use ask_about_traps for questions about the framework: 1 credit per 10 questions. "
         "A screenshot pasted into the chat can't be passed to a tool: call get_upload_link and "
         "have the user upload it, then analyze_uploaded. For a live web page, use analyze_website. "
-        "When an analyze_figma result arrives (directly or from get_analysis_result), add its findings "
-        "to the Figma canvas as annotations by following its figma_display_instructions, unless the "
-        "user asked for something else; don't only summarize them in the chat. "
+        "Before calling analyze_figma, ask the user whether they want the findings on the Figma "
+        "canvas (as annotations), in the chat, or both, unless they've already said. When the result "
+        "arrives (directly or from get_analysis_result), show the findings the way they chose: for "
+        "the canvas, follow its figma_display_instructions. If they didn't answer, use both. "
+        "Every analysis result has a completion_note (how long it took, credits used and left): "
+        "end your reply to the user with it, word for word. "
         "A thorough analysis takes time: before calling an analyze tool, tell the user it usually "
         "takes 1–2 minutes (longer for big frames or many screens), so they know to wait. "
         "An analysis that takes a while answers {status: running, job_id}: call get_analysis_result "
@@ -142,7 +145,7 @@ def _still_running(job_id: str) -> dict:
 # Clients read a tool result from the top and may cut a long one short (Figma's agent stopped
 # before the findings, 2026-12-22). report_html embeds every image and runs to hundreds of KB,
 # so it always goes LAST; the compact parts (call-outs, summary, markdown) come first.
-_FIRST = ("error", "status", "figma_display_instructions", "figma_callouts", "site_summary",
+_FIRST = ("error", "status", "completion_note", "figma_display_instructions", "figma_callouts", "site_summary",
           "statistics", "report_markdown")
 
 
@@ -156,11 +159,31 @@ def _compact_first(result):
     return out
 
 
+def _duration(seconds: float) -> str:
+    s = max(1, int(round(seconds)))
+    return f"{s // 60} min {s % 60} s" if s >= 60 else f"{s} s"
+
+
+def _with_completion_note(result, seconds: float):
+    """Steve (2026-12-22): every analysis ends by telling the user how long it took and the credits
+    it used. Added only to a successful, charged result."""
+    if not isinstance(result, dict) or result.get("error") or "credits_used" not in result:
+        return result
+    screens = result.get("screens_found")
+    what = f" ({screens} screen{'s' if screens != 1 else ''})" if isinstance(screens, int) else ""
+    note = f"Analysis time: {_duration(seconds)}{what}. Credits used: {result['credits_used']}"
+    if result.get("credits_remaining") is not None:
+        note += f" · Credits remaining: {result['credits_remaining']}"
+    return {**result, "completion_note": note + "."}
+
+
 def _ticketed(fn):
     @_ft.wraps(fn)
     def run(*args, **kwargs):
         ctx = _cv.copy_context()          # carries the caller's key, so billing works on the worker
-        future = _job_pool.submit(ctx.run, lambda: _compact_first(fn(*args, **kwargs)))
+        started = _time.time()
+        future = _job_pool.submit(ctx.run, lambda: _compact_first(_with_completion_note(
+            fn(*args, **kwargs), _time.time() - started)))
         try:
             return future.result(timeout=INLINE_WAIT)
         except _cf.TimeoutError:
@@ -324,8 +347,9 @@ def get_analysis_result(job_id: str) -> dict:
 
     Waits up to ~25 seconds. Returns the analysis result (the same fields the analyze tool would
     have returned), or {"status": "running", ...} again — then call this again with the same
-    job_id. For an analyze_figma result, then add the findings to the Figma canvas by following its
-    figma_display_instructions (unless the user asked for something else). Results are kept for an hour. Free: the analysis was charged once, when it succeeded.
+    job_id. For an analyze_figma result, show the findings where the user chose (canvas: follow
+    figma_display_instructions; no choice = canvas and chat). End your reply with completion_note.
+    Results are kept for an hour. Free: the analysis was charged once, when it succeeded.
     """
     with _jobs_lock:
         job = _jobs.get((job_id or "").strip())
@@ -431,8 +455,9 @@ def analyze_figma(
     Analyze one Figma frame for UI usability traps.
 
     A thorough review: it usually takes 1–2 minutes (longer for frames with many screens).
-    Tell the user that before calling it. When the result arrives, add the findings to the canvas
-    as annotations by following figma_display_instructions (unless the user asked otherwise).
+    Tell the user that before calling it, and ask whether they want the findings on the canvas (as
+    annotations), in the chat, or both (unless they've already said; no answer = both). For the
+    canvas, follow figma_display_instructions. End your reply with completion_note.
 
     The link must point to a single frame (in Figma: right-click the frame → Copy/Paste as →
     Copy link to selection). The frame may show one screen or several (a flow, a board of
