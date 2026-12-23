@@ -76,6 +76,7 @@ def test_fix_is_one_short_sentence():
 
 
 def test_analyze_figma_returns_callouts(monkeypatch, tmp_path):
+    seen = []
     from src import mcp_server, figma_analyzer as fa, analyzer as an
     from PIL import Image
     png = tmp_path / "f.png"; Image.new("RGB", (100, 200), "white").save(png)
@@ -87,16 +88,19 @@ def test_analyze_figma_returns_callouts(monkeypatch, tmp_path):
                                      regions=[{"screen_index": 0, "x": 0.5, "y": 0.5, "width": 0.1, "height": 0.1}])]}
     monkeypatch.setattr(an.UITrapsAnalyzer, "__init__", lambda self: None)
     monkeypatch.setattr(an.UITrapsAnalyzer, "analyze_flow_diagram",
-                        lambda self, frames, user_context: {"report": report, "metadata": {}, "html": "<p>r</p>", "markdown": "m"})
+                        lambda self, frames, user_context, verbosity="standard": seen.append(verbosity) or
+                        {"report": report, "metadata": {}, "html": "<p>r</p>", "markdown": "m"})
     monkeypatch.setattr(mcp_server, "_precheck", lambda *a: (True, None))
     monkeypatch.setattr(mcp_server, "_commit", lambda *a: {"credits_used": 1})
     out = mcp_server.analyze_figma("https://www.figma.com/design/abc/x?node-id=12-34", "u", "t")
     assert "report_html" not in out and "report_markdown" not in out   # compact by default
     assert out["figma_callouts"]["findings"][0]["locations"] == [{"x": 500, "y": 1000, "width": 100, "height": 200}]
     assert "annotation" in out["figma_display_instructions"] and "figma_draw_scripts" not in out
+    assert seen == ["brief"] and out["timing"]["write_up"] == "brief"   # Figma: brief write-ups
 
 
 def test_full_report_on_request(monkeypatch, tmp_path):
+    seen = []
     from src import mcp_server, figma_analyzer as fa, analyzer as an
     from PIL import Image
     png = tmp_path / "f.png"; Image.new("RGB", (100, 200), "white").save(png)
@@ -106,13 +110,15 @@ def test_full_report_on_request(monkeypatch, tmp_path):
         "frames": [{**FRAME, "image_path": str(png)}], "file_info": {"name": "Shop"}})
     monkeypatch.setattr(an.UITrapsAnalyzer, "__init__", lambda self: None)
     monkeypatch.setattr(an.UITrapsAnalyzer, "analyze_flow_diagram",
-                        lambda self, frames, user_context: {"report": {}, "metadata": {}, "html": "<p>r</p>", "markdown": "m"})
+                        lambda self, frames, user_context, verbosity="standard": seen.append(verbosity) or
+                        {"report": {}, "metadata": {}, "html": "<p>r</p>", "markdown": "m"})
     monkeypatch.setattr(mcp_server, "_precheck", lambda *a: (True, None))
     monkeypatch.setattr(mcp_server, "_commit", lambda *a: {"credits_used": 1})
     out = mcp_server.analyze_figma("https://www.figma.com/design/abc/x?node-id=12-34", "u", "t",
                                    include_full_report=True)
     assert out["report_html"] == "<p>r</p>" and out["report_markdown"] == "m"
     assert list(out)[-1] == "report_html"
+    assert seen == ["standard"]                                          # full report: full write-up
 
 
 def test_draw_scripts_embed_the_callouts_and_stay_short():

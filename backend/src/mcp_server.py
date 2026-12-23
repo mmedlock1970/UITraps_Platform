@@ -472,7 +472,11 @@ def analyze_figma(
 
             user_context = {"users": users, "tasks": tasks, "format": format, "content_type": content_type}
             _t1 = time.time()
-            result = UITrapsAnalyzer().analyze_flow_diagram(frames=frames, user_context=user_context)
+            # Figma shows one-line findings, so the passes write brief ones: much less to generate,
+            # same trap rules (Steve, 2026-12-22). The full report keeps the standard write-up.
+            result = UITrapsAnalyzer().analyze_flow_diagram(
+                frames=frames, user_context=user_context,
+                verbosity="standard" if include_full_report else "brief")
             _t2 = time.time()
             report = result.get("report") or {}
             found = _screens_found(result, screens)
@@ -483,7 +487,8 @@ def analyze_figma(
                       "screens_analyzed": found,
                       "close_look_passes": int((_meta.get("screen_passes") or {}).get("groups") or 0)
                       if isinstance(_meta.get("screen_passes"), dict) else 0,
-                      "model": _meta.get("model")}
+                      "model": _meta.get("model"),
+                      "write_up": "standard" if include_full_report else "brief"}
             logger.info("analyze_figma timing: %s", timing)
             # Call-outs for the Figma canvas (src/figma_callouts.py). Never blocks the report.
             try:
