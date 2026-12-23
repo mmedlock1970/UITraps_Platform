@@ -187,6 +187,8 @@ def _ticketed(fn):
         try:
             return future.result(timeout=INLINE_WAIT)
         except _cf.TimeoutError:
+            if future.done():   # the tool itself raised TimeoutError (same class on Python 3.11+)
+                raise
             job_id = _secrets.token_urlsafe(16)
             now = _time.time()
             with _jobs_lock:
@@ -358,9 +360,9 @@ def get_analysis_result(job_id: str) -> dict:
                          "Run the analysis again."}
     try:
         return job["future"].result(timeout=INLINE_WAIT)
-    except _cf.TimeoutError:
-        return _still_running(job_id)
     except Exception as e:
+        if isinstance(e, _cf.TimeoutError) and not job["future"].done():
+            return _still_running(job_id)
         logger.error("analysis job %s failed: %s", job["tool"], e)
         return {"error": f"The analysis failed: {e}"}
 
@@ -522,11 +524,11 @@ def analyze_figma(
                       "screens_analyzed": found,
                       "close_look_passes": int((_meta.get("screen_passes") or {}).get("groups") or 0)
                       if isinstance(_meta.get("screen_passes"), dict) else 0,
-                      "model": _meta.get("model"),
                       "write_up": "standard" if include_full_report else "brief"}
-            if isinstance(_meta.get("screen_passes"), dict) and _meta["screen_passes"].get("step_seconds"):
-                timing["steps"] = _meta["screen_passes"]["step_seconds"]
-            logger.info("analyze_figma timing: %s", timing)
+            # Model and per-step times are internal: server log only (connector lockdown).
+            logger.info("analyze_figma timing: %s model=%s steps=%s", timing, _meta.get("model"),
+                        (_meta.get("screen_passes") or {}).get("step_seconds")
+                        if isinstance(_meta.get("screen_passes"), dict) else None)
             # Call-outs for the Figma canvas (src/figma_callouts.py). Never blocks the report.
             try:
                 from .figma_callouts import build_callouts, DISPLAY_INSTRUCTIONS
@@ -535,8 +537,10 @@ def analyze_figma(
                 if not include_full_report:
                     # Less for Figma's AI to read: the annotation text already carries what's shown.
                     # Tenet and trap number aren't shown (Steve, 2026-12-22), so they aren't sent.
+                    # description/recommendation stay (brief, 1-2 sentences): users who choose the
+                    # chat need more than the one-line annotation.
                     for _f in callouts.get("findings") or []:
-                        for _k in ("description", "recommendation", "tenet", "tenet_color", "trap_number"):
+                        for _k in ("tenet", "tenet_color", "trap_number"):
                             _f.pop(_k, None)
             except Exception as e:
                 logger.warning("figma call-outs skipped: %s", e)

@@ -239,7 +239,10 @@ class FigmaAnalyzer:
         params = {
             'ids': node_id,
             'scale': scale,
-            'format': format
+            'format': format,
+            # The frame's own box, not its render bounds (shadows, overflowing children): finding
+            # locations are fractions of this image mapped onto the frame (src/figma_callouts.py).
+            'use_absolute_bounds': 'true',
         }
 
         for attempt in range(max_retries + 1):

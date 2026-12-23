@@ -98,8 +98,10 @@ def test_analyze_figma_returns_callouts(monkeypatch, tmp_path):
     assert "annotation" in out["figma_display_instructions"] and "figma_draw_scripts" not in out
     assert seen == ["brief"] and out["timing"]["write_up"] == "brief"   # Figma: brief write-ups
     f0 = out["figma_callouts"]["findings"][0]
-    assert not {"tenet", "trap_number", "description", "recommendation"} & set(f0)   # not shown, not sent
-    assert "Tenet" in out["figma_display_instructions"] and "· Trap " in out["figma_display_instructions"]
+    assert not {"tenet", "trap_number"} & set(f0)        # not shown, not sent
+    assert {"description", "recommendation"} <= set(f0)  # brief text kept for users who choose the chat
+    assert "model" not in out["timing"] and "steps" not in out["timing"]   # internal: log only
+    assert "Leave every other annotation alone" in out["figma_display_instructions"]
 
 
 def test_full_report_on_request(monkeypatch, tmp_path):
@@ -135,3 +137,12 @@ def test_draw_scripts_embed_the_callouts_and_stay_short():
     assert '"first":true' in scripts[0] and all('"first":false' in s for s in scripts[1:])
     assert all('"id":"12:34"' in s and "#2B4C6F" in s for s in scripts)
     assert sum(s.count('"n":"') for s in scripts) == 16
+
+
+def test_worth_a_closer_look_reaches_figma():
+    from src.figma_callouts import build_callouts
+    rep = {"potential_issues": [{"trap_name": "INVISIBLE ELEMENT", "why_it_matters": "Users may miss the save link.",
+                                 "check": "Click through the prototype."}]}
+    out = build_callouts(rep, {"id": "1:2", "name": "F", "width": 100, "height": 100})
+    assert out["worth_a_closer_look"] == [{"trap_name": "Invisible Element", "question": "Users may miss the save link.",
+                                           "check": "Click through the prototype."}]

@@ -106,3 +106,13 @@ def test_completion_note_reports_time_and_credits():
     assert "completion_note" not in ms._with_completion_note({"error": "x"}, 5)
     assert ms._with_completion_note({"credits_used": 1}, 12)["completion_note"] == "Analysis time: 12 s. Credits used: 1."
     assert list(ms._compact_first({"report_html": "h", "completion_note": "n", "status": "s"}))[:2] == ["status", "completion_note"]
+
+
+def test_a_tool_that_raises_timeouterror_is_an_error_not_still_running(monkeypatch):
+    monkeypatch.setattr(ms, "INLINE_WAIT", 2)
+
+    def analyze_x() -> dict:
+        raise TimeoutError("socket timed out")
+    import pytest
+    with pytest.raises(TimeoutError):
+        ms._ticketed(analyze_x)()

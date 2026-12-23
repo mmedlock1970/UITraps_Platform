@@ -65,11 +65,13 @@ DISPLAY_INSTRUCTIONS = (
     "nothing fits, or the finding has no locations, pin it to the frame.\n"
     "Text: use finding.annotation.label_markdown exactly as given (the finding, severity and "
     "confidence, and a short fix). Don't add the Tenet name, trap number or more detail.\n"
-    "Before adding, remove every annotation an earlier UI Traps run left on this frame, so findings "
-    "aren't duplicated or shown in an old format: those in these trap categories, those in a "
-    "category named after a Tenet (Understandable, Comfortable, Responsive, Efficient, Accurate, "
-    "Protective, Habituating, Beautiful, Forgiving, Discreet), and any whose text includes "
-    "'· Trap ' followed by a number. Don't draw shapes, text boxes, stickies or comments."
+    "Before adding, remove the annotations an earlier UI Traps run left on this frame, so findings "
+    "aren't duplicated or shown in an old format. Remove an annotation only if its text looks like "
+    "ours: it contains 'severity · ' and 'confidence' (the current format), or 'Severity:' and "
+    "'Confidence:', or '· Trap ' followed by a number (older formats). Leave every other annotation "
+    "alone, even in a category with a trap or Tenet name: the team may have written it. "
+    "Don't draw shapes, text boxes, stickies or comments.\n"
+    "worth_a_closer_look lists open questions, not findings: mention them in the chat, not on the canvas."
 )
 
 
@@ -202,4 +204,11 @@ def build_callouts(report: dict, frame: dict, metadata: Optional[dict] = None,
         "coordinates": "pixels from the frame's top-left corner, in the frame's own units",
         "style": REPORT_STYLE,
         "findings": items,
+        # The report's "Worth a closer look" section: open questions a check would settle.
+        "worth_a_closer_look": [
+            {"trap_name": str(p.get("trap_name") or "").strip().title(),
+             "question": _first_sentence(p.get("why_it_matters") or p.get("observation") or "", 200),
+             "check": _first_sentence(p.get("check") or p.get("why_uncertain") or "", 200)}
+            for p in (report.get("potential_issues") or []) if isinstance(p, dict) and p.get("trap_name")
+        ],
     }

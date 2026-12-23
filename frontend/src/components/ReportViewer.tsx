@@ -272,8 +272,13 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
       const doc = iframeRef.current?.contentDocument;
       doc?.documentElement?.toggleAttribute('data-phone', PHONE.matches);
     };
-    PHONE.addEventListener('change', onChange);
-    return () => PHONE.removeEventListener('change', onChange);
+    // Safari before 14 (iOS 13 and older) only has the old addListener/removeListener.
+    if (typeof PHONE.addEventListener === 'function') {
+      PHONE.addEventListener('change', onChange);
+      return () => PHONE.removeEventListener('change', onChange);
+    }
+    PHONE.addListener(onChange);
+    return () => PHONE.removeListener(onChange);
   }, []);
 
   // Toggle dark mode without reloading the iframe
