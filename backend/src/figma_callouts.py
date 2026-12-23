@@ -64,8 +64,11 @@ DISPLAY_INSTRUCTIONS = (
     "nothing fits, or the finding has no locations, pin it to the frame.\n"
     "Text: use finding.annotation.label_markdown exactly as given (the finding, severity and "
     "confidence, and a short fix). Don't add the Tenet name, trap number or more detail.\n"
-    "Before adding, remove annotations in these trap categories left on this frame by an earlier "
-    "UI Traps run, so findings aren't duplicated. Don't draw shapes, text boxes, stickies or comments."
+    "Before adding, remove every annotation an earlier UI Traps run left on this frame, so findings "
+    "aren't duplicated or shown in an old format: those in these trap categories, those in a "
+    "category named after a Tenet (Understandable, Comfortable, Responsive, Efficient, Accurate, "
+    "Protective, Habituating, Beautiful, Forgiving, Discreet), and any whose text includes "
+    "'· Trap ' followed by a number. Don't draw shapes, text boxes, stickies or comments."
 )
 
 

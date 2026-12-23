@@ -509,9 +509,10 @@ def analyze_figma(
                 display = DISPLAY_INSTRUCTIONS
                 if not include_full_report:
                     # Less for Figma's AI to read: the annotation text already carries what's shown.
+                    # Tenet and trap number aren't shown (Steve, 2026-12-22), so they aren't sent.
                     for _f in callouts.get("findings") or []:
-                        _f.pop("description", None)
-                        _f.pop("recommendation", None)
+                        for _k in ("description", "recommendation", "tenet", "tenet_color", "trap_number"):
+                            _f.pop(_k, None)
             except Exception as e:
                 logger.warning("figma call-outs skipped: %s", e)
                 callouts, display = None, ""

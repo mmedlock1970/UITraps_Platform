@@ -97,6 +97,9 @@ def test_analyze_figma_returns_callouts(monkeypatch, tmp_path):
     assert out["figma_callouts"]["findings"][0]["locations"] == [{"x": 500, "y": 1000, "width": 100, "height": 200}]
     assert "annotation" in out["figma_display_instructions"] and "figma_draw_scripts" not in out
     assert seen == ["brief"] and out["timing"]["write_up"] == "brief"   # Figma: brief write-ups
+    f0 = out["figma_callouts"]["findings"][0]
+    assert not {"tenet", "trap_number", "description", "recommendation"} & set(f0)   # not shown, not sent
+    assert "Tenet" in out["figma_display_instructions"] and "· Trap " in out["figma_display_instructions"]
 
 
 def test_full_report_on_request(monkeypatch, tmp_path):
