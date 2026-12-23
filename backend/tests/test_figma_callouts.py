@@ -59,14 +59,17 @@ def test_instructions_use_tenet_coloured_annotations():
 def test_annotation_has_tenet_category_and_bold_trap_name():
     report = {"moderate_issues": [_f("Distraction", "COMFORTABLE", "Medium", headline="DISTRACTION headline")]}
     a = fc.build_callouts(report, FRAME)["findings"][0]["annotation"]
-    assert a["category"] == "Comfortable" and a["category_color"] == "red"
-    assert a["label_markdown"] == ("**DISTRACTION**\nDISTRACTION headline\n"
+    assert a["category"] == "Distraction" and a["category_color"] == "red"     # trap name, Tenet colour
+    assert a["label_markdown"] == ("DISTRACTION headline\n"
                                    "Medium severity · Medium confidence\n**Fix:** Try this.")
+    assert len(set(fc.TENET_ANNOTATION_COLORS[t] for t in
+                   ("UNDERSTANDABLE", "COMFORTABLE", "RESPONSIVE", "EFFICIENT", "ACCURATE",
+                    "PROTECTIVE", "HABITUATING", "BEAUTIFUL"))) == 8
 
 
 def test_fix_is_one_short_sentence():
     assert fc._first_sentence("Consider a bolder style. It may also help to add a label.") == "Consider a bolder style."
-    assert len(fc._first_sentence("word " * 100)) <= 160
+    assert len(fc._first_sentence("word " * 100)) <= fc.SHORT
     assert len(set(fc.TENET_ANNOTATION_COLORS[t] for t in
                    ("UNDERSTANDABLE", "COMFORTABLE", "RESPONSIVE", "EFFICIENT", "ACCURATE",
                     "PROTECTIVE", "HABITUATING", "BEAUTIFUL"))) == 8

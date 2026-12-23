@@ -51,24 +51,27 @@ TENET_ANNOTATION_COLORS = {
 }
 
 # Figma's AI may only add review feedback as native annotations (it said so, 2026-12-22), so the
-# findings go in as annotations: one per finding, pinned to the element, with a category per
-# Tenet in its nearest annotation colour, and the trap name first in bold.
+# findings go in as annotations: one per finding, pinned to the element. The coloured category
+# label is the TRAP name, in its Tenet's nearest annotation colour (Steve, 2026-12-22).
 DISPLAY_INSTRUCTIONS = (
     "Add each entry in figma_callouts.findings to the Figma file as a native annotation.\n"
-    "Categories: create (or reuse) one annotation category per Tenet, labelled with the Tenet name "
-    "(finding.annotation.category) in finding.annotation.category_color. Give each annotation its "
-    "finding's category.\n"
+    "Categories: create (or reuse) one annotation category per trap, labelled with the trap name "
+    "(finding.annotation.category) in finding.annotation.category_color (its Tenet's colour). Give "
+    "each annotation its finding's category.\n"
     "Where: pin it to the smallest layer inside the analyzed frame (figma_callouts.frame.node_id) "
     "that covers the finding's first location (a box in pixels from the frame's top-left). If "
     "nothing fits, or the finding has no locations, pin it to the frame.\n"
-    "Text: use finding.annotation.label_markdown exactly as given (trap name in bold, then the "
-    "headline, severity and confidence, description and recommendation).\n"
-    "Before adding, remove annotations in these Tenet categories left on this frame by an earlier "
+    "Text: use finding.annotation.label_markdown exactly as given (the finding, severity and "
+    "confidence, and a short fix). Don't add the Tenet name, trap number or more detail.\n"
+    "Before adding, remove annotations in these trap categories left on this frame by an earlier "
     "UI Traps run, so findings aren't duplicated. Don't draw shapes, text boxes, stickies or comments."
 )
 
 
-def _first_sentence(text: str, limit: int = 160) -> str:
+SHORT = 120   # characters for the finding and the fix (Steve: "reduced by at least half")
+
+
+def _first_sentence(text: str, limit: int = SHORT) -> str:
     """The first sentence, trimmed to `limit` characters (Figma annotations stay short)."""
     import re
     text = " ".join((text or "").split())
@@ -78,11 +81,11 @@ def _first_sentence(text: str, limit: int = 160) -> str:
 
 
 def _label(it: dict) -> str:
-    """Concise annotation text (Steve, 2026-12-22): trap name in bold, the headline, severity and
-    confidence, and a one-sentence fix. The full description stays in figma_callouts."""
-    lines = [f"**{it['trap_name']}**"]
+    """Concise annotation text (Steve, 2026-12-22). The trap name is the coloured category label,
+    so the text is just: the finding, severity · confidence, and a short fix."""
+    lines = []
     if it.get("headline"):
-        lines.append(it["headline"])
+        lines.append(_first_sentence(it["headline"]))
     lines.append(f"{it['severity']} severity · {it['confidence']} confidence")
     if it.get("recommendation"):
         lines.append(f"**Fix:** {_first_sentence(it['recommendation'])}")
@@ -183,7 +186,7 @@ def build_callouts(report: dict, frame: dict, metadata: Optional[dict] = None,
         })
         it = items[-1]
         it["annotation"] = {
-            "category": it["tenet"] or "UI Traps",
+            "category": it["trap_name"].title(),
             "category_color": TENET_ANNOTATION_COLORS.get(tenet, "blue"),
             "label_markdown": _label(it),
         }
