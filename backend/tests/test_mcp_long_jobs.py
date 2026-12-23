@@ -84,3 +84,9 @@ def test_compact_parts_come_before_the_big_html(monkeypatch):
     assert keys[0] == "figma_display_instructions" and keys[1] == "figma_callouts"
     assert keys[-1] == "report_html" and set(keys) == {"report_html", "report_markdown", "credits_used",
                                                        "figma_callouts", "figma_display_instructions"}
+
+
+def test_users_are_told_an_analysis_takes_a_minute_or_two():
+    assert "1–2 minutes" in ms.mcp.instructions
+    assert "1–2 minutes" in (ms.analyze_figma.__doc__ or "")
+    assert "still working" in ms._still_running("j")["message"]

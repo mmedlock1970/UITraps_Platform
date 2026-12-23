@@ -71,6 +71,8 @@ mcp = FastMCP(
         "A screenshot pasted into the chat can't be passed to a tool: call get_upload_link and "
         "have the user upload it, then analyze_uploaded. For a live web page, use analyze_website. "
         "When showing analyze_figma findings in a Figma file, follow its figma_display_instructions. "
+        "A thorough analysis takes time: before calling an analyze tool, tell the user it usually "
+        "takes 1–2 minutes (longer for big frames or many screens), so they know to wait. "
         "An analysis that takes a while answers {status: running, job_id}: call get_analysis_result "
         "with that job_id (repeat while it says running) to get the report. "
         "Only label findings with UI Traps trap names, Tenets and severities when they come from a "
@@ -128,7 +130,8 @@ def _still_running(job_id: str) -> dict:
     return {
         "status": "running",
         "job_id": job_id,
-        "message": ("The analysis is still running (they take 1–3 minutes). Call "
+        "message": ("The analysis is still running (they take 1–3 minutes). Let the user know it's "
+                    "still working, then call "
                     "get_analysis_result with this job_id to get the report; each call waits up to "
                     f"{int(INLINE_WAIT)} seconds. Don't present findings until it returns the report."),
     }
@@ -423,6 +426,9 @@ def analyze_figma(
 ) -> dict:
     """
     Analyze one Figma frame for UI usability traps.
+
+    A thorough review: it usually takes 1–2 minutes (longer for frames with many screens).
+    Tell the user that before calling it.
 
     The link must point to a single frame (in Figma: right-click the frame → Copy/Paste as →
     Copy link to selection). The frame may show one screen or several (a flow, a board of
